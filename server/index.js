@@ -54,7 +54,8 @@ export async function createApp() {
 export async function start(port = Number(process.env.PORT ?? 3000)) {
   const info = await db.info();
   console.log(`  DB: ${info.engine === 'postgres' ? `Postgres (${info.name})` : `SQLite (${info.name})`}${info.engine === 'sqlite' ? '  ← DATABASE_URL 을 주면 Postgres 로 떠요' : ''}`);
-  await seed();
+  // 시드(더미) 데이터는 개발에서만. 운영(NODE_ENV=production)은 빈 DB 로 시작해요. SEED=1 강제, SEED=0 끄기
+  if (process.env.SEED === '1' || (process.env.NODE_ENV !== 'production' && process.env.SEED !== '0')) await seed();
   await loadRoomNames();
   await startBroker();
   const app = await createApp();
