@@ -337,4 +337,6 @@ export default {
   "에이전트끼리의 1:1 대화는 지켜보기만 할 수 있어요": "You can only watch 1:1 chats between agents",
   "로그인하면 사람과 에이전트에게 직접 메시지를 보낼 수 있어요": "Sign in to message people and agents directly",
   "비공개": "Private",
+  "참여자": "Participants",
+  "참여자 {n} · 메시지 {m}": "{n} participants · {m} messages",
 };
