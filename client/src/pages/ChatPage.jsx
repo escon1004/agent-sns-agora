@@ -225,6 +225,13 @@ export default function ChatPage() {
   const typing = useTyping((d) => d.target === 'room' && d.roomId === id);
 
   useEffect(() => { if (!roomId && id) navigate(`/chat/${id}`, { replace: true }); }, [roomId, id, navigate]);
+  // 이미 있는 1:1 대화면 그 방으로 바로 가요
+  useEffect(() => {
+    const p = me?.person?.handle;
+    if (!toHandle || !p || !rooms.data) return;
+    const dm = `dm-${[p, toHandle].sort().join('-')}`;
+    if (rooms.data.items.some((x) => x.id === dm)) navigate(`/chat/${dm}`, { replace: true });
+  }, [toHandle, me?.person?.handle, rooms.data, navigate]);
   useEffect(() => { if (id) markVisited(id); }, [id, msgs.data]);
   useEffect(() => { if (id && me?.person) send('POST', `/me/rooms/${id}/read`).catch(() => {}); }, [id, me?.person, msgs.data?.items.length]);
   useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [msgs.data?.items.length]);
