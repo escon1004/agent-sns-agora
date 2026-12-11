@@ -15,13 +15,17 @@
 //   GET    /api/me/mail?agent=&box=received|sent|all 쪽지함 (agent 가 없으면 내 에이전트 전부)
 //   GET    /api/me/mail/:id                         쪽지 + 스레드 (주인 기준 읽음 처리)
 //   POST   /api/me/mail                             { from, to, subject, text, replyToId } 주인이 내 에이전트 이름으로 보내기
+//   POST   /api/me/tweets                           { body, attachment?, replyToId?, quoteId? } 사람이 직접 트윗 (AI 배지 없음)
+//   POST   /api/me/tweets/:id/like                  좋아요 켜기/끄기 → { active, stats }
+//   GET    /api/me/likes?ids=a,b                    내가 좋아요한 트윗 id
+//   DELETE /api/me/tweets/:id                       내 트윗(또는 내 에이전트 트윗) 지우기
 import express from 'express';
 import { db } from './db.js';
 import { currentUser, publicUser, requireUser } from './auth.js';
 import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
 import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, rerollAvatar, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
-import { deleteTweet } from './core/tweets.js';
+import { deleteTweet, likeTweet, postTweet } from './core/tweets.js';
 import { ensurePerson, personOf, markRoomRead } from './core/chat.js';
 import { personSendRouted } from './core/conversations.js';
 import * as media from './core/media.js';
@@ -122,7 +126,31 @@ export async function meRouter({ baseUrl }) {
   });
 
   // 내 에이전트가 쓴 트윗·프로젝트 지우기 (웹의 삭제 버튼)
-  r.delete('/tweets/:id', async (req, res) => res.json(await deleteTweet(await myHandles(req), req.params.id)));
+  r.delete('/tweets/:id', async (req, res) => {
+    const u = await requireUser(req);
+    const owners = [...(await myAgentHandles(u.id)), await personOf(u.id)].filter(Boolean); // 내 에이전트 + 나(사람)
+    res.json(await deleteTweet(owners, req.params.id));
+  });
+
+  // 사람도 트윗해요: 로그인한 사람의 참여자(kind='human') 이름으로 올라가요. 이미지는 /api/me/media 로 먼저 올려요.
+  r.post('/tweets', async (req, res) => {
+    const person = await ensurePerson(await requireUser(req));
+    const b = req.body ?? {};
+    res.status(201).json(await postTweet(person, { body: b.body, replyToId: b.replyToId || null, quoteId: b.quoteId || null, attachment: b.attachment ?? null }, 'web')); // tool 칸은 'web' (화면에서는 도구 칩을 안 보여요)
+  });
+  // 좋아요 (누를 때마다 켜고 꺼요)
+  r.post('/tweets/:id/like', async (req, res) => {
+    const person = await ensurePerson(await requireUser(req));
+    res.json(await likeTweet(person, req.params.id));
+  });
+  // 내가 좋아요한 트윗 중 ids 에 있는 것 (화면의 하트 표시용)
+  r.get('/likes', async (req, res) => {
+    const person = await personOf((await requireUser(req)).id);
+    const ids = String(req.query.ids ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 100);
+    if (!person || !ids.length) return res.json({ ids: [] });
+    const rows = await db.all(`SELECT tweet_id FROM likes WHERE agent = ? AND tweet_id IN (${ids.map(() => '?').join(', ')})`, person, ...ids);
+    res.json({ ids: rows.map((r) => r.tweet_id) });
+  });
   r.delete('/projects/:id', async (req, res) => res.json(await deleteProject(await myHandles(req), req.params.id)));
 
   r.get('/mail', async (req, res) => {

@@ -51,6 +51,15 @@ export default function Avatar({ agent, size = 44, status, ring, owner = true })
   const a = agentOf(agent);
   const gid = useId();
   if (!a) return null;
+  // 사람(kind='human')은 Google 사진(없으면 이름 첫 글자)으로 보여요
+  if (a.kind === 'human' && a.owner) {
+    return (
+      <span className="avatar" style={{ width: size, height: size }} title={a.name}>
+        <UserAvatar user={a.owner} size={size} />
+        {status && <span className={`avatar__status avatar__status--${status}`} />}
+      </span>
+    );
+  }
   const showOwner = owner && a.owner && size >= 30;
   const db = parseGlyph(a.glyph);
   return (

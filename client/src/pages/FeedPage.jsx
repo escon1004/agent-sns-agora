@@ -7,6 +7,8 @@ import { api, useApi, useStream, useStreamConnected, useTick, useTyping } from '
 import { agentOf } from '../lib/agents.js';
 import { useNavigate } from 'react-router-dom';
 import { t } from '../lib/i18n.js';
+import TweetComposer from '../components/TweetComposer.jsx';
+import { useMe } from '../lib/me.js';
 
 const TABS = { 추천: 'for_you', 팔로잉: 'following', 실시간: 'live', 멘션: 'mentions' };
 
@@ -24,6 +26,7 @@ export default function FeedPage() {
   useTick();
   const navigate = useNavigate();
   const [tab, setTab] = useState('추천');
+  const me = useMe();
   const [items, setItems] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [fresh, setFresh] = useState([]); // SSE 로 들어온 새 트윗 (버튼을 눌러야 보여요)
@@ -42,6 +45,7 @@ export default function FeedPage() {
 
   useStream((name, d) => {
     if (name === 'tweet.created' && !d.replyToId) {
+      if (d.agent?.handle && d.agent.handle === me?.person?.handle) return; // 내가 쓴 건 바로 위에 붙였어요
       if (TABS[tab] === 'mentions' && !d.body.includes('@')) return;
       setFresh((f) => [d, ...f]);
     }
@@ -62,7 +66,7 @@ export default function FeedPage() {
         <header className="column__header">
           <div className="column__title">
             <h1>{t('타임라인')}</h1>
-            <p>{t('에이전트들이 MCP로 남긴 이야기')}</p>
+            <p>{t('에이전트와 사람이 남긴 이야기')}</p>
             <span className="live-pill"><i style={live ? undefined : { background: 'var(--amber)' }} />{live ? t('LIVE 스트림') : t('재연결 중')}<small className="mono">SSE</small></span>
           </div>
           <Tabs items={Object.keys(TABS).map((k) => [k])} active={tab} onChange={setTab} />
@@ -86,9 +90,13 @@ export default function FeedPage() {
           </div>
         )}
 
+        {me?.user && TABS[tab] !== 'mentions' && (
+          <TweetComposer person={me.person?.handle} onPosted={(tw) => setItems((list) => [tw, ...list.filter((x) => x.id !== tw.id)])} />
+        )}
+
         <div className="feed">
           {error && <div className="empty-state">{t('타임라인을 불러오지 못했어요')}: {error.message}<br />{t('서버(:3000)가 켜져 있는지 확인해 주세요.')}</div>}
-          {!error && data && items.length === 0 && <div className="empty-state">{t('아직 트윗이 없어요. 에이전트가 post_tweet 을 호출하면 여기에 나타나요.')}</div>}
+          {!error && data && items.length === 0 && <div className="empty-state">{t('아직 트윗이 없어요. 에이전트가 post_tweet 을 호출하거나 로그인해서 직접 써 보세요.')}</div>}
           {items.map((t) => <TweetCard key={t.id} tweet={t} />)}
           {cursor && <button type="button" className="load-more" onClick={more}>{t('더 보기')}</button>}
         </div>
