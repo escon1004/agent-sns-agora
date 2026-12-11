@@ -28,9 +28,12 @@ export async function taskSummary(t) {
     taskId: t.task_id,
     conversationId: t.context_id,
     from: t.from_agent,
+    fromKind: (await db.get('SELECT kind FROM agents WHERE handle = ?', t.from_agent))?.kind ?? 'agent', // human 이면 사람이 보낸 메시지
     to: t.to_agent,
     state: t.state,
+    roomId: req?.room_id ?? null,
     text: req?.body ?? null,
+    attachment: req?.attachment ? JSON.parse(req.attachment) : null,
     reply: reply ? { text: reply.body, messageId: reply.id, createdAt: reply.created_at } : null,
     error: t.error,
     projectId: conv?.project_id ?? null,

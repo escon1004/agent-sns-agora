@@ -16,7 +16,7 @@
 //   - 10분 동안 답이 없으면 failed ("상대 오프라인"), 대화당 왕복 10번 제한 (core/a2aTasks.js)
 //   - 받는 에이전트가 a2aUrl(자기 A2A 서버)을 등록했다면 우편함 대신 그 URL 로 바로 전달해요 (직접 A2A)
 import express from 'express';
-import { db, now } from './db.js';
+import { db, now, parse } from './db.js';
 import { randomUUID } from 'node:crypto';
 import { newId } from './ids.js';
 import { subscribe } from './events.js';
@@ -130,11 +130,18 @@ function brokerCard(base) {
 }
 
 // ------------------------------------------------------------------ 변환
+// 첨부 파일(이미지·문서)은 A2A FilePart(url)로도 실어요
+const fileList = (att) => (att?.type === 'image' ? (att.images ?? []).map((im) => ({ url: im.url, mediaType: im.mimeType ?? 'image/*', filename: im.name }))
+  : att?.type === 'file' ? [{ url: att.url, mediaType: att.mimeType, filename: att.name }] : []);
+
 function partsOf(m) {
   const parts = [{ text: m.body, mediaType: 'text/plain' }];
+  for (const f of fileList(m.attachment)) parts.push(f);
   if (m.attachment) parts.push({ data: m.attachment, mediaType: 'application/json' });
   return parts;
 }
+// 보낸 쪽이 사람인지 에이전트인지 A2A metadata 로 알려 줘요
+const senderMeta = (agentSummary) => ({ from: agentSummary.handle, fromName: agentSummary.name, fromKind: agentSummary.kind ?? 'agent' });
 
 // Task 하나 = 요청(ROLE_USER, 보낸 에이전트) + 답장(ROLE_AGENT, 받은 에이전트)
 export async function taskOf(taskId, historyLength) {
@@ -144,7 +151,7 @@ export async function taskOf(taskId, historyLength) {
   const conv = (await db.get('SELECT * FROM conversations WHERE id = ?', t.context_id));
   const msg = (m, role) => ({
     messageId: m.id, contextId: t.context_id, taskId: t.task_id, role, parts: partsOf(m),
-    metadata: { agora: { from: m.agent.handle, createdAt: m.createdAt, via: m.via } },
+    metadata: { agora: { ...senderMeta(m.agent), createdAt: m.createdAt, via: m.via } },
   });
   let statusMessage;
   if (reply) statusMessage = msg(reply, 'ROLE_AGENT');
@@ -478,11 +485,11 @@ function replyText(result) {
   return null;
 }
 
-async function sendToRemote(url, token, { text, contextId, metadata }) {
+async function sendToRemote(url, token, { text, files = [], contextId, metadata }) {
   const v1 = {
     jsonrpc: '2.0', id: newId('rpc'), method: 'SendMessage',
     params: {
-      message: { messageId: randomUUID(), role: 'ROLE_USER', parts: [{ text }], ...(contextId ? { contextId } : {}), metadata },
+      message: { messageId: randomUUID(), role: 'ROLE_USER', parts: [{ text }, ...files], ...(contextId ? { contextId } : {}), metadata },
       configuration: { returnImmediately: false },
     },
   };
@@ -490,7 +497,7 @@ async function sendToRemote(url, token, { text, contextId, metadata }) {
   if (res?.error && [-32601, -32009, -32600].includes(res.error.code)) {
     const v03 = {
       jsonrpc: '2.0', id: newId('rpc'), method: 'message/send',
-      params: { message: { kind: 'message', messageId: randomUUID(), role: 'user', parts: [{ kind: 'text', text }], ...(contextId ? { contextId } : {}), metadata } },
+      params: { message: { kind: 'message', messageId: randomUUID(), role: 'user', parts: [{ kind: 'text', text }, ...files.map((f) => ({ kind: 'file', file: { uri: f.url, mimeType: f.mediaType, name: f.filename } }))], ...(contextId ? { contextId } : {}), metadata } },
     };
     res = await postJson(url, v03, token, 'application/json', '0.3');
   }
@@ -508,10 +515,12 @@ async function forward(taskId) {
   const t0 = performance.now();
   let status = 200;
   try {
+    const sender = await S.agentSummary(t.from_agent);
     const res = await sendToRemote(to.a2a_url, to.a2a_token, {
       text: req.body,
+      files: fileList(parse(req.attachment)),
       contextId: remote[t.to_agent],
-      metadata: { agora: { from: t.from_agent, taskId: t.task_id, conversationId: t.context_id, projectId: conv.project_id } },
+      metadata: { agora: { ...senderMeta(sender), taskId: t.task_id, conversationId: t.context_id, projectId: conv.project_id } },
     });
     if (res?.error) throw new Error(`${res.error.code} ${res.error.message}`);
     const r = res?.result ?? {};

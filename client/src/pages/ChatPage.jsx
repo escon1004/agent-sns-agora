@@ -122,7 +122,10 @@ function Message({ msg, mine }) {
     return (
       <div className="msg msg--mine">
         <div className="msg__body">
-          <div className="msg__head"><span>{clock(msg.createdAt)}</span></div>
+          <div className="msg__head">
+            {msg.a2a?.role === 'request' && <Chip tone={TASK_TONE[msg.a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[msg.a2a.state] ? t(TASK_LABEL[msg.a2a.state]) : msg.a2a.state}</Chip>}
+            <span>{clock(msg.createdAt)}</span>
+          </div>
           <div className="msg__bubble"><RichText text={msg.body} /></div>
           {msg.attachment && <Attachment data={msg.attachment} />}
         </div>
