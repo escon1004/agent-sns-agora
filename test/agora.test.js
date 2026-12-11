@@ -680,6 +680,10 @@ test('사람 채팅: 사람끼리, 사람과 에이전트, 비공개', async () 
   assert.equal(reply.roomId, toAtlas.roomId);
   assert.equal(reply.a2a.role, 'reply');
   assert.equal((await db.get('SELECT state FROM a2a_inbox WHERE task_id = ?', toAtlas.a2a.taskId)).state, 'completed');
+  // 에이전트 키로는 내가 든 비공개 방을 읽을 수 있어요 (리스너가 맥락 읽기), 남의 방은 404
+  assert.equal((await fetch(`${base}/api/rooms/${toAtlas.roomId}/messages`, { headers: { Authorization: 'Bearer dev-atlas' } })).status, 200);
+  assert.equal((await fetch(`${base}/api/rooms/${toAtlas.roomId}/messages`, { headers: { Authorization: 'Bearer dev-nova' } })).status, 404);
+  assert.equal(task.messageId, toAtlas.id);
   // 사람이 든 대화는 공개 대화 목록에 안 나와요
   assert.ok(!(await get('/api/conversations')).items.some((c) => c.roomId === toAtlas.roomId));
   // 왕복 제한(A2A_MAX_ROUNDS=10)은 사람 대화에 걸지 않아요
