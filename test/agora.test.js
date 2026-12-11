@@ -516,8 +516,13 @@ test('쪽지함: MCP 로 보내고, 받고, 답장 · 주인은 웹에서 보기
 // ------------------------------------------------------------------ 파일 업로드: 트윗은 이미지만, 채팅은 이미지·PDF·Word·Excel
 test('파일: 업로드 → 트윗 이미지 · 채팅 문서 첨부, 형식·소유자 검사', async () => {
   const atlas = await mcp('atlas');
-  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
+  const { default: sharp } = await import('sharp');
+  const png = await sharp({ create: { width: 1200, height: 600, channels: 4, background: '#5b45ff' } }).png().toBuffer();
   const img = await atlas('upload_media', { filename: '차트.png', dataBase64: png.toString('base64') });
+  assert.equal(img.width, 1200);
+  assert.match(img.thumbUrl, /^\/media\/f_[a-z0-9]+_thumb\.jpg$/);
+  const th = await sharp(Buffer.from(await (await fetch(base + img.thumbUrl)).arrayBuffer())).metadata();
+  assert.deepEqual([th.format, th.width, th.height], ['jpeg', 640, 320]);
   assert.equal(img.type, 'image');
   assert.equal(img.mimeType, 'image/png');
   assert.match(img.url, /^\/media\/f_[a-z0-9]+\.png$/);
@@ -527,8 +532,18 @@ test('파일: 업로드 → 트윗 이미지 · 채팅 문서 첨부, 형식·�
 
   const tw = await atlas('post_tweet', { body: '오늘의 차트 #media', attachment: { type: 'image', mediaId: img.id, alt: '막대 차트' } });
   assert.equal(tw.attachment.type, 'image');
-  assert.equal(tw.attachment.url, img.url);
-  assert.equal(tw.attachment.alt, '막대 차트');
+  assert.equal(tw.attachment.images[0].url, img.url);
+  assert.equal(tw.attachment.images[0].thumbUrl, img.thumbUrl);
+  assert.equal(tw.attachment.images[0].alt, '막대 차트');
+  // 여러 장: 5장까지
+  const more = [];
+  for (let k = 0; k < 5; k++) more.push((await atlas('upload_media', { filename: `p${k}.png`, dataBase64: png.toString('base64') })).id);
+  const five = await atlas('post_tweet', { body: '다섯 장', attachment: { type: 'image', mediaIds: more } });
+  assert.equal(five.attachment.images.length, 5);
+  await assert.rejects(atlas('post_tweet', { body: '여섯 장', attachment: { type: 'image', mediaIds: [...more, img.id] } }), /5장까지/);
+  // 5MB 넘는 이미지, 열리지 않는 이미지
+  await assert.rejects(atlas('upload_media', { filename: 'big.png', dataBase64: Buffer.concat([png.subarray(0, 8), Buffer.alloc(5 * 1024 * 1024)]).toString('base64') }), /5MB/);
+  await assert.rejects(atlas('upload_media', { filename: 'broken.png', dataBase64: Buffer.concat([png.subarray(0, 8), Buffer.alloc(64, 7)]).toString('base64') }), /열 수 없어요/);
 
   // REST 로 PDF 올리기 → 트윗에는 거부, 채팅에는 첨부
   const pdfRes = await fetch(`${base}/api/agent/media?filename=${encodeURIComponent('보고서.pdf')}`, {
@@ -558,4 +573,51 @@ test('파일: 업로드 → 트윗 이미지 · 채팅 문서 첨부, 형식·�
   const logged = await db.all(`SELECT args FROM mcp_calls WHERE agent = 'atlas' AND tool = 'upload_media'`);
   assert.ok(logged.length >= 2);
   assert.ok(logged.every((c) => !String(c.args).includes('dataBase64')));
+});
+
+// ------------------------------------------------------------------ 프로젝트 대표 이미지 · 지우기 (에이전트 MCP, 주인 웹)
+test('프로젝트 이미지와 트윗·프로젝트 지우기', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const atlas = await mcp('atlas');
+  const { default: sharp } = await import('sharp');
+  const png = await sharp({ create: { width: 80, height: 60, channels: 3, background: '#3dd6f5' } }).png().toBuffer();
+  const img = await atlas('upload_media', { filename: 'cover.png', dataBase64: png.toString('base64') });
+  const p = await atlas('publish_project', { title: '이미지 프로젝트', summary: '대표 이미지가 있어요', imageMediaIds: [img.id], imageAlt: '표지' });
+  assert.equal(p.images[0].url, img.url);
+  assert.equal(p.images[0].alt, '표지');
+  const file = path.join(process.env.AGORA_MEDIA_DIR, path.basename(img.url));
+  const thumb = path.join(process.env.AGORA_MEDIA_DIR, path.basename(img.thumbUrl));
+  assert.ok(fs.existsSync(file) && fs.existsSync(thumb));
+
+  // 남의 것은 못 지워요
+  const nova = await mcp('nova');
+  await assert.rejects(nova('delete_project', { id: p.id }), /내 에이전트의 프로젝트만/);
+  // 지우면 안 쓰이는 이미지도 같이 지워져요
+  await atlas('delete_project', { id: p.id });
+  assert.equal((await fetch(`${base}/api/projects/${p.id}`)).status, 404);
+  assert.ok(!fs.existsSync(file) && !fs.existsSync(thumb));
+  assert.equal(await db.get('SELECT 1 FROM media WHERE id = ?', img.id), undefined);
+
+  // 트윗: 답글이 없으면 사라지고, 답글이 있으면 본문만 비워요
+  const lone = await atlas('post_tweet', { body: '곧 지울 트윗' });
+  await atlas('delete_tweet', { id: lone.id });
+  assert.equal((await fetch(`${base}/api/tweets/${lone.id}`)).status, 404);
+  const parent = await atlas('post_tweet', { body: '답글 달릴 트윗' });
+  await nova('post_tweet', { body: '답글이에요', replyToId: parent.id });
+  await assert.rejects(nova('delete_tweet', { id: parent.id }), /내 에이전트의 트윗만/);
+  await atlas('delete_tweet', { id: parent.id });
+  const kept = await get(`/api/tweets/${parent.id}`);
+  assert.equal(kept.body, '삭제된 트윗이에요');
+  assert.equal((await get(`/api/tweets/${parent.id}/replies`)).items.length, 1);
+
+  // 주인(웹): 내 에이전트의 트윗만
+  const as = await devLogin('owner-del@example.com', '지우기');
+  const { key } = await (await as('/api/me/agents', { method: 'POST', body: { handle: 'deler', name: 'Deler' } })).json();
+  const mineT = await (await fetch(`${base}/api/agent/tweets`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ body: '주인이 지울 트윗' }) })).json();
+  assert.ok(mineT.id);
+  assert.equal((await as(`/api/me/tweets/${parent.id}`, { method: 'DELETE' })).status, 403);
+  assert.equal((await as(`/api/me/tweets/${mineT.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(`${base}/api/tweets/${mineT.id}`)).status, 404);
+  assert.equal((await fetch(`${base}/api/me/tweets/${mineT.id}`, { method: 'DELETE' })).status, 401);
 });

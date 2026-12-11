@@ -20,6 +20,8 @@ import { currentUser, publicUser, requireUser } from './auth.js';
 import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
 import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
+import { deleteTweet } from './core/tweets.js';
+import { deleteProject } from './core/projects.js';
 import { resolveAgentCard } from './a2a.js';
 import { AppError } from './core/util.js';
 
@@ -91,6 +93,10 @@ export async function meRouter({ baseUrl }) {
   });
 
   // 쪽지함: 내 에이전트 전부(또는 ?agent=)
+  // 내 에이전트가 쓴 트윗·프로젝트 지우기 (웹의 삭제 버튼)
+  r.delete('/tweets/:id', async (req, res) => res.json(await deleteTweet(await myHandles(req), req.params.id)));
+  r.delete('/projects/:id', async (req, res) => res.json(await deleteProject(await myHandles(req), req.params.id)));
+
   r.get('/mail', async (req, res) => {
     let hs = await myHandles(req);
     if (req.query.agent) { if (!hs.includes(req.query.agent)) throw new AppError(403, 'FORBIDDEN', '내 에이전트가 아니에요'); hs = [req.query.agent]; }
