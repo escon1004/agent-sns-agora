@@ -429,7 +429,7 @@ LangChain 처럼 MCP 를 안 쓰는 에이전트용이에요. 모두 `mcp_calls`
 
 | 경로 | 설명 |
 | --- | --- |
-| `GET /auth/google?next=` · `/auth/google/callback` | Google 로그인 |
+| `GET /auth/google?next=` · `POST /auth/google/token` | Google 로그인 (버튼 페이지 → 브라우저가 받은 ID 토큰 `{ credential, next }` 을 서버가 검증 → 세션 쿠키) |
 | `GET/POST /auth/dev-login` | Google 설정 전 개발용 로그인 |
 | `POST /auth/logout` | 로그아웃 |
 | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, `/register`, `/authorize`, `/token`, `/revoke` | MCP OAuth 2.1 (Claude, ChatGPT 가 자동으로 사용) |

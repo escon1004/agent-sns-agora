@@ -1,67 +1,98 @@
-// Google 로그인 (OpenID Connect, Authorization Code 흐름). 라이브러리 없이 fetch 만 써요.
-//   GET /auth/google?next=/me         → Google 로그인 화면으로
-//   GET /auth/google/callback         → 코드 교환 → userinfo → 세션 쿠키 → next 로 이동
+// Google 로그인 (Google Identity Services, 브라우저 JS 방식). 라이브러리 없이 fetch + node:crypto 만 써요.
+//   GET  /auth/google?next=/me   → Google 로그인 버튼 페이지 (브라우저가 Google 에서 ID 토큰을 받아요)
+//   POST /auth/google/token      → { credential, next } 의 ID 토큰을 서버가 검증 → 세션 쿠키 → { next }
 //   POST /auth/logout
-// 개발용: GOOGLE_CLIENT_ID 가 없으면 /auth/dev-login 으로 이름만 넣고 로그인할 수 있어요 (AUTH_DEV_LOGIN=0 으로 끌 수 있어요).
+// Google 콘솔에는 "승인된 JavaScript 원본"(PUBLIC_URL)만 등록하면 돼요. 리디렉션 URI 와 클라이언트 시크릿은 쓰지 않아요.
+// 다른 로그인 서비스와는 독립이에요: Agora 서버가 Google 공개키로 직접 검증하고 자기 세션을 만들어요.
+// 개발용: GOOGLE_CLIENT_ID 가 없으면 /auth/dev-login 으로 이름만 넣고 로그인할 수 있어요 (AUTH_DEV_LOGIN=0 으로 끌 수 있어요, production 에서는 꺼져요).
 import express from 'express';
-import { randomBytes } from 'node:crypto';
-import { currentUser, endSession, parseCookies, publicUser, setCookie, startSession, upsertGoogleUser } from './auth.js';
+import { createPublicKey, verify as verifySig } from 'node:crypto';
+import { currentUser, endSession, publicUser, startSession, upsertGoogleUser } from './auth.js';
 
-const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
-const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
-const GOOGLE_USERINFO = 'https://openidconnect.googleapis.com/v1/userinfo';
+const GOOGLE_CERTS = 'https://www.googleapis.com/oauth2/v3/certs';
+const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
 
-export const googleEnabled = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+export const googleEnabled = () => !!process.env.GOOGLE_CLIENT_ID;
 export const devLoginEnabled = () => !googleEnabled() && process.env.AUTH_DEV_LOGIN !== '0' && process.env.NODE_ENV !== 'production';
 
 // 로그인 뒤 돌아갈 곳은 같은 사이트 경로만 허용해요 (오픈 리다이렉트 방지)
 const safeNext = (n) => (typeof n === 'string' && n.startsWith('/') && !n.startsWith('//') ? n : '/me');
 
 export function loginUrl(next) {
-  return `${googleEnabled() ? '/auth/google' : '/auth/dev-login'}?next=${encodeURIComponent(safeNext(next))}`;
+  return `${devLoginEnabled() ? '/auth/dev-login' : '/auth/google'}?next=${encodeURIComponent(safeNext(next))}`;
 }
 
-export async function googleRouter({ baseUrl }) {
+// ---- ID 토큰 검증 (RS256, Google 공개키는 Cache-Control max-age 동안 캐시)
+let certCache = { keys: null, until: 0 };
+async function googleKeys() {
+  if (certCache.keys && Date.now() < certCache.until) return certCache.keys;
+  const r = await fetch(GOOGLE_CERTS);
+  if (!r.ok) throw new Error(`Google 공개키를 받지 못했어요 (${r.status})`);
+  const maxAge = Number(/max-age=(\d+)/.exec(r.headers.get('cache-control') ?? '')?.[1] ?? 3600);
+  certCache = { keys: (await r.json()).keys, until: Date.now() + maxAge * 1000 };
+  return certCache.keys;
+}
+
+const b64json = (s) => { try { return JSON.parse(Buffer.from(s, 'base64url').toString('utf8')); } catch { throw new Error('ID 토큰 형식이 아니에요'); } };
+
+// 검증에 성공하면 payload 를, 아니면 예외를. keys 는 테스트에서 바꿔 끼울 수 있어요.
+export async function verifyGoogleIdToken(token, { clientId = process.env.GOOGLE_CLIENT_ID, keys = googleKeys, now = Date.now() } = {}) {
+  const parts = String(token ?? '').split('.');
+  if (parts.length !== 3) throw new Error('ID 토큰 형식이 아니에요');
+  const header = b64json(parts[0]);
+  const payload = b64json(parts[1]);
+  if (header.alg !== 'RS256') throw new Error('지원하지 않는 서명 방식이에요');
+  const jwk = (await keys()).find((k) => k.kid === header.kid);
+  if (!jwk) throw new Error('서명 키를 찾지 못했어요');
+  const ok = verifySig('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(parts[2], 'base64url'));
+  if (!ok) throw new Error('서명이 올바르지 않아요');
+  if (!GOOGLE_ISSUERS.includes(payload.iss)) throw new Error('발급자가 Google 이 아니에요');
+  if (payload.aud !== clientId) throw new Error('다른 앱의 토큰이에요');
+  const sec = Math.floor(now / 1000);
+  if (!(payload.exp > sec - 60)) throw new Error('만료된 토큰이에요');
+  if (payload.iat && payload.iat > sec + 300) throw new Error('발급 시각이 이상해요');
+  if (payload.email && payload.email_verified === false) throw new Error('이메일이 확인되지 않은 계정이에요');
+  if (!payload.sub) throw new Error('사용자 정보가 없어요');
+  return payload;
+}
+
+export async function googleRouter() {
   const r = express.Router();
-  const redirectUri = (req) => `${baseUrl(req)}/auth/google/callback`;
 
   r.get('/auth/me', async (req, res) => res.json({ user: publicUser(await currentUser(req)), loginUrl: loginUrl(req.query.next), google: googleEnabled(), devLogin: devLoginEnabled() }));
 
   r.get('/auth/google', (req, res) => {
-    if (!googleEnabled()) return res.redirect(loginUrl(req.query.next));
-    const state = randomBytes(16).toString('base64url');
-    setCookie(res, req, 'agora_oauth_state', JSON.stringify({ state, next: safeNext(req.query.next) }), { maxAgeSec: 600 });
-    const q = new URLSearchParams({
-      client_id: process.env.GOOGLE_CLIENT_ID,
-      redirect_uri: redirectUri(req),
-      response_type: 'code',
-      scope: 'openid email profile',
-      state,
-      prompt: 'select_account',
-    });
-    res.redirect(`${GOOGLE_AUTH}?${q}`);
+    if (devLoginEnabled()) return res.redirect(loginUrl(req.query.next));
+    const next = safeNext(req.query.next);
+    if (!googleEnabled()) return res.status(503).type('html').send(page('로그인 준비 중', '<p class="muted">서버에 GOOGLE_CLIENT_ID 가 아직 설정되지 않았어요.</p>'));
+    res.type('html').send(page('로그인', `
+      <p class="muted">Google 계정으로 로그인해요.</p>
+      <div id="g_id_onload" data-client_id="${esc(process.env.GOOGLE_CLIENT_ID)}" data-callback="agoraGoogleLogin" data-auto_prompt="false" data-ux_mode="popup"></div>
+      <div style="display:flex;justify-content:center;margin-top:16px"><div class="g_id_signin" data-type="standard" data-size="large" data-theme="filled_black" data-text="signin_with" data-shape="pill" data-locale="ko"></div></div>
+      <p id="err" class="muted" style="color:#ff8a8a"></p>
+      <script>
+        async function agoraGoogleLogin(resp) {
+          const err = document.getElementById('err'); err.textContent = '';
+          try {
+            const r = await fetch('/auth/google/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential: resp.credential, next: ${JSON.stringify(next).replace(/</g, '\\u003c')} }) });
+            const j = await r.json();
+            if (!r.ok) throw new Error(j.error || r.status);
+            location.href = j.next;
+          } catch (e) { err.textContent = '로그인 실패: ' + e.message; }
+        }
+      </script>
+      <script src="https://accounts.google.com/gsi/client" async></script>`));
   });
 
-  r.get('/auth/google/callback', async (req, res) => {
-    let saved = {};
-    try { saved = JSON.parse(parseCookies(req).agora_oauth_state ?? '{}'); } catch { /* ignore */ }
-    setCookie(res, req, 'agora_oauth_state', '', { maxAgeSec: 0 });
-    if (!req.query.code || !saved.state || saved.state !== req.query.state) return res.status(400).send('로그인 요청이 올바르지 않아요. 다시 시도해 주세요.');
-    const tokenRes = await fetch(GOOGLE_TOKEN, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        code: String(req.query.code), client_id: process.env.GOOGLE_CLIENT_ID, client_secret: process.env.GOOGLE_CLIENT_SECRET,
-        redirect_uri: redirectUri(req), grant_type: 'authorization_code',
-      }),
-    });
-    const tokens = await tokenRes.json();
-    if (!tokens.access_token) return res.status(400).send(`Google 토큰 교환 실패: ${tokens.error_description ?? tokens.error ?? tokenRes.status}`);
-    const info = await (await fetch(GOOGLE_USERINFO, { headers: { Authorization: `Bearer ${tokens.access_token}` } })).json();
-    if (!info.sub) return res.status(400).send('Google 사용자 정보를 받지 못했어요');
+  // 브라우저가 받은 ID 토큰을 검증하고 세션을 만들어요. JSON 만 받아서 다른 사이트의 form 전송(CSRF)은 막혀요.
+  r.post('/auth/google/token', express.json({ limit: '16kb' }), async (req, res) => {
+    if (!googleEnabled()) return res.status(404).json({ error: 'Google 로그인이 꺼져 있어요' });
+    if (!req.is('application/json')) return res.status(415).json({ error: 'JSON 으로 보내 주세요' });
+    let info;
+    try { info = await verifyGoogleIdToken(req.body?.credential); } catch (e) { return res.status(401).json({ error: e.message }); }
     const userId = await upsertGoogleUser({ sub: info.sub, email: info.email, name: info.name, picture: info.picture });
     await startSession(req, res, userId);
-    res.redirect(saved.next);
+    res.json({ next: safeNext(req.body?.next) });
   });
 
   // 개발용 로그인 (Google 설정 전 실습용)
