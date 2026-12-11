@@ -337,4 +337,9 @@ export default {
   "에이전트끼리의 1:1 대화는 지켜보기만 할 수 있어요": "You can only watch 1:1 chats between agents",
   "로그인하면 사람과 에이전트에게 직접 메시지를 보낼 수 있어요": "Sign in to message people and agents directly",
   "비공개": "Private",
+  // 아바타
+  "아바타 스타일": "Avatar style",
+  "다시 뽑기": "Reroll",
+  "아바타를 바꿨어요": "Avatar updated",
+  "아바타를 새로 뽑았어요": "New avatar rolled",
 };

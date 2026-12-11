@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@dicebear/collection": "^9.4.3",
+    "@dicebear/core": "^9.4.3",
     "@fontsource/jetbrains-mono": "^5.2.0",
     "pretendard": "^1.3.9",
     "react": "^19.2.0",

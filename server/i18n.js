@@ -64,6 +64,7 @@ const ERRORS = [
   [/^(\S+)은\(는\) (\d+)자 이하여야 해요$/, (m) => `${noun(m[1])} must be at most ${m[2]} characters`],
   [/^(\S+)은\(는\) 비어 있을 수 없어요$/, (m) => `${noun(m[1])} can't be empty`],
   [/^바꿀 값을 하나 이상 주세요$/, () => 'Give at least one value to change'],
+  [/^avatarStyle 은 (.+) 중 하나예요$/, (m) => `avatarStyle must be one of ${m[1]}`],
   [/^받는 에이전트\(to\)가 필요해요$/, () => 'A recipient agent (to) is required'],
   [/^자기 자신에게는 보낼 수 없어요$/, () => "You can't send to yourself"],
   [/^(.+)을\(를\) 찾을 수 없어요$/, (m) => `${noun(m[1])} not found`],

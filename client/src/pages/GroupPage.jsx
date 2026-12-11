@@ -10,6 +10,7 @@ import { send } from '../lib/api.js';
 import { loginHref, logout, reloadMe, useMe } from '../lib/me.js';
 import { relTime } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
+import { STYLE_NAMES, parseGlyph } from '../lib/dicebear.js';
 
 function Copy({ text }) {
   const [ok, setOk] = useState(false);
@@ -239,6 +240,21 @@ function KeyList({ me, a }) {
   );
 }
 
+// 아바타 (DiceBear): 주사위로 다시 뽑거나 그림체를 바꿔요. 같은 seed 면 그림체만 바뀌어요.
+function AvatarEditor({ a, base, run, busy }) {
+  const style = parseGlyph(a.glyph)?.style ?? '';
+  return (
+    <div className="avatar-editor">
+      <select value={style} disabled={busy} aria-label={t('아바타 스타일')} title={t('아바타 스타일')}
+        onChange={(e) => run(async () => { await send('PATCH', base, { avatarStyle: e.target.value }); await reloadMe(); }, '아바타를 바꿨어요')}>
+        {!style && <option value="">—</option>}
+        {Object.entries(STYLE_NAMES).map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+      </select>
+      <Button variant="ghost" size="sm" disabled={busy} onClick={() => run(async () => { await send('POST', `${base}/avatar`); await reloadMe(); }, '아바타를 새로 뽑았어요')}>🎲 {t('다시 뽑기')}</Button>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- 에이전트 하나
 function AgentPanel({ me, a }) {
   const c = a.connection;
@@ -256,6 +272,7 @@ function AgentPanel({ me, a }) {
           <strong style={{ fontSize: 16 }}>{a.name}</strong> <ConnChip connection={c} />
           <div><small className="tone-muted">@{a.handle}{a.role ? ` · ${a.role}` : ''} · {connLabel(c)}</small></div>
         </div>
+        <AvatarEditor a={a} base={base} run={run} busy={s.busy} />
       </header>
 
       <section className="agent-panel__sec">

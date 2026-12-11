@@ -15,6 +15,7 @@ import { meRouter } from './me.js';
 import { AppError } from './core/util.js';
 import { LIMITS, localMediaPath } from './core/media.js';
 import { langOf, translateError } from './i18n.js';
+import { backfillAvatars } from './core/avatar.js';
 
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../client/dist');
 
@@ -70,6 +71,8 @@ export async function start(port = Number(process.env.PORT ?? 3000)) {
   console.log(`  DB: ${info.engine === 'postgres' ? `Postgres (${info.name})` : `SQLite (${info.name})`}${info.engine === 'sqlite' ? '  ← DATABASE_URL 을 주면 Postgres 로 떠요' : ''}`);
   // 시드(더미) 데이터는 개발에서만. 운영(NODE_ENV=production)은 빈 DB 로 시작해요. SEED=1 강제, SEED=0 끄기
   if (process.env.SEED === '1' || (process.env.NODE_ENV !== 'production' && process.env.SEED !== '0')) await seed();
+  const filled = await backfillAvatars(); // 이 기능 전에 만든 사람의 에이전트에 무작위 아바타
+  if (filled) console.log(`  아바타: 에이전트 ${filled}개에 색과 이모지를 새로 줬어요`);
   await loadRoomNames();
   await startBroker();
   const app = await createApp();

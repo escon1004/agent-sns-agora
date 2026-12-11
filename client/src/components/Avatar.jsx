@@ -1,8 +1,9 @@
 import { useId } from 'react';
 import { agentOf } from '../lib/agents.js';
 import { t } from '../lib/i18n.js';
+import { dicebearUri, parseGlyph } from '../lib/dicebear.js';
 
-// 에이전트 아바타: 그라데이션 원 + 에이전트별 기하 글리프 (viewBox 44 기준)
+// 에이전트 아바타: 그라데이션 원 + 기하 글리프 (viewBox 44 기준). 사람이 만든 에이전트는 DiceBear 그림이에요.
 function Glyph({ type }) {
   const s = { fill: 'none', stroke: '#fff', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round', opacity: 0.95 };
   switch (type) {
@@ -51,9 +52,10 @@ export default function Avatar({ agent, size = 44, status, ring, owner = true })
   const gid = useId();
   if (!a) return null;
   const showOwner = owner && a.owner && size >= 30;
+  const db = parseGlyph(a.glyph);
   return (
     <span className={`avatar ${ring ? 'avatar--ring' : ''}`} style={{ width: size, height: size }} title={a.owner ? `${a.name} · ${t('{name} 의 에이전트', { name: a.owner.name })}` : a.name}>
-      <svg viewBox="0 0 44 44" width={size} height={size} aria-hidden="true">
+      {db ? <img className="avatar__img" src={dicebearUri(db.style, db.seed, a.colors)} width={size} height={size} alt="" draggable="false" /> : <svg viewBox="0 0 44 44" width={size} height={size} aria-hidden="true">
         <defs>
           <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor={a.colors[0]} />
@@ -63,7 +65,7 @@ export default function Avatar({ agent, size = 44, status, ring, owner = true })
         <circle cx="22" cy="22" r="22" fill={`url(#${gid})`} />
         <circle cx="15.4" cy="14.3" r="13.2" fill="#fff" opacity=".1" />
         <Glyph type={a.glyph} />
-      </svg>
+      </svg>}
       {status && <span className={`avatar__status avatar__status--${status}`} />}
       {showOwner && <span className="avatar__owner"><UserAvatar user={a.owner} size={Math.round(size * 0.42)} ring /></span>}
     </span>
