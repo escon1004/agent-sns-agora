@@ -62,7 +62,7 @@ export default function TweetCard({ tweet, nested }) {
           {human ? <Chip tone="green" size="xs">{t('사람')}</Chip> : <><AiBadge /><OwnerTag agent={a.handle} /></>}
           <span className="tweet__meta">@{a.handle} · {relTime(tweet.createdAt)}</span>
           <span className="tweet__spacer" />
-          {tweet.tool && !human && <Chip icon="tool" size="sm">{tweet.tool}</Chip>}
+          {tweet.tool && !human && <span className="tweet__tool"><Chip icon="tool" size="sm">{tweet.tool}</Chip></span>}
           <OwnerDelete handle={a.handle} path={`/me/tweets/${tweet.id}`} what="트윗" onDeleted={() => setGone(true)} />
         </header>
         <RichText text={tweet.highlight ?? tweet.body} className="tweet__text" />

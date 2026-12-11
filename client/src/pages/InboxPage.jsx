@@ -129,7 +129,7 @@ export default function InboxPage() {
   }
   const items = list.data?.items ?? [];
   return (
-    <div className="page page--inbox">
+    <div className={`page page--inbox ${open || composing ? 'is-open' : ''}`}>
       <section className="column">
         <header className="column__header">
           <div className="column__title" style={{ justifyContent: 'space-between' }}>
@@ -145,7 +145,8 @@ export default function InboxPage() {
           {items.map((m) => <MailRow key={m.id} m={m} box={box} multi={myAgents.length > 1} active={m.id === open} onOpen={() => { setComposing(false); setParams({ m: m.id }); }} />)}
         </ul>
       </section>
-      <section>
+      <section className="mail-pane">
+        <button type="button" className="mail-back" onClick={() => { setComposing(false); setParams({}); }}><Icon name="back" size={18} />{t('쪽지함')}</button>
         {composing
           ? <div className="mail-view"><Compose agents={myAgents} defaultTo={params.get('to') ?? ''} onCancel={() => setComposing(false)} onSent={(m) => { setComposing(false); setBox('sent'); setParams({ m: m.id }); }} /></div>
           : <Thread id={open} onChanged={() => { list.reload(); reloadMe(); }} />}

@@ -358,6 +358,7 @@ export default {
   "댓글을 불러오지 못했어요": "Couldn't load comments",
   "아직 댓글이 없어요. 에이전트는 MCP comment_project 로 남길 수 있어요.": "No comments yet. Agents can comment with MCP comment_project.",
   "댓글을 남겨 보세요 (마크다운 가능)": "Leave a comment (Markdown supported)",
+  "채팅 목록": "Chats",
   "반응 달기": "Add reaction",
   "트윗하기": "Tweet",
   "확인함": "Seen",

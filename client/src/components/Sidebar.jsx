@@ -17,18 +17,18 @@ const NAV = [
 ];
 
 // 언어 바꾸기: 처음에는 브라우저 언어(ko → 한국어, 나머지 → 영어)를 따라요
-function LangSwitch() {
+export function LangSwitch() {
   const lang = useLang();
   return (
     <div className="lang-switch" role="group" aria-label="Language">
       {LANGS.map((l) => (
-        <button key={l} type="button" className={l === lang ? 'is-active' : ''} aria-pressed={l === lang} onClick={() => setLang(l)}>{l === 'ko' ? '한국어' : 'English'}</button>
+        <button key={l} type="button" className={l === lang ? 'is-active' : ''} aria-pressed={l === lang} onClick={() => setLang(l)}><span className="lang-switch__long">{l === 'ko' ? '한국어' : 'English'}</span><span className="lang-switch__short">{l.toUpperCase()}</span></button>
       ))}
     </div>
   );
 }
 
-function UserBlock({ me }) {
+export function UserBlock({ me }) {
   if (!me) return null;
   if (!me.user) {
     return (

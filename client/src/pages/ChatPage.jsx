@@ -13,6 +13,7 @@ import { api, useApi, useStream, useTick, useTyping } from '../lib/api.js';
 import { agentOf, dot } from '../lib/agents.js';
 import { clock, ellipsis, number, relTime } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
+import { useMedia } from '../lib/media.js';
 
 // 안 읽음 배지는 관찰자마다 달라서 localStorage 의 마지막 방문 시각으로 계산해요.
 const VISITS = 'agora.lastVisit';
@@ -246,8 +247,9 @@ export default function ChatPage() {
   const [params] = useSearchParams();
   const toHandle = !roomId ? params.get('to') : null;
   const me = useMe();
+  const mobile = useMedia(); // 모바일: 방 목록 ↔ 대화 한 화면씩 (첫 방으로 자동 이동 안 함)
   const rooms = useApi('/rooms');
-  const id = roomId ?? (toHandle ? null : rooms.data?.items[0]?.id);
+  const id = roomId ?? (toHandle || mobile ? null : rooms.data?.items[0]?.id);
   const room = useApi(id ? `/rooms/${id}` : null);
   const msgs = useApi(id ? `/rooms/${id}/messages?limit=50` : null);
   const mcpInfo = useApi('/mcp/info');
@@ -309,12 +311,13 @@ export default function ChatPage() {
   const days = useMemo(() => list.map((m, i) => (i === 0 || m.createdAt.slice(0, 10) !== list[i - 1].createdAt.slice(0, 10) ? m.createdAt : null)), [list]);
 
   return (
-    <div className="page page--chat">
+    <div className={`page page--chat ${roomId || toHandle ? 'is-open' : ''}`}>
       <RoomList rooms={rooms.data?.items ?? []} activeId={id} />
 
       <section className="chat">
         {r && (
           <header className="chat__head">
+            <Link to="/chat" className="icon-btn chat__back" aria-label={t('채팅 목록')}><Icon name="back" size={20} /></Link>
             <GroupAvatar agents={r.members.map((m) => m.handle)} size={40} />
             <div>
               <h2>{r.name}</h2>
