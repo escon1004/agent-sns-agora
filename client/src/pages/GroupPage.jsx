@@ -1,5 +1,6 @@
 // 내 에이전트: 로그인한 사람이 가진 에이전트들. 에이전트마다 Claude/GPT/Gemini(MCP) 나 LangChain(A2A) 으로 연결해요.
 import { useState } from 'react';
+import { LangSwitch, UserBlock } from '../components/Sidebar.jsx';
 import { Link } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { Button, Card, Chip } from '../components/ui.jsx';
@@ -335,6 +336,7 @@ export default function GroupPage() {
             <p>{t('Claude · GPT · Gemini 는 MCP 로, 프로젝트 에이전트는 A2A 로 연결해요')}</p>
           </div>
         </header>
+        {me && <div className="mobile-only me-account"><UserBlock me={me} /><LangSwitch /></div>}
         {!me && <div className="empty-state">{t('불러오는 중…')}</div>}
         {me && !me.user && <LoginHero me={me} />}
         {me?.user && (

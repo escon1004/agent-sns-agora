@@ -37,7 +37,7 @@
 .room__info { flex: 1; min-width: 0; }
 .room__top, .room__bottom { display: flex; align-items: center; gap: 6px; }
 .room__top strong { font-size: 14.5px; }
-.room__top time { margin-left: auto; font-size: 11.5px; font-weight: 500; color: var(--muted); }
+.room__top time { margin-left: auto; flex: none; white-space: nowrap; font-size: 11.5px; font-weight: 500; color: var(--muted); }
 .room__top time.is-now { color: var(--cyan); }
 .room__bottom p { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room__bottom p.is-unread { color: var(--text-2); }
@@ -85,7 +85,8 @@
 .pcomment__head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13.5px; }
 .pcomment__head .spacer { flex: 1; }
 .pcomment__head .owner-delete { margin: -4px 0; }
-.pcomment:not(:hover):not(:focus-within) .reactions:has(> .reaction-add:only-child) { display: none; }
+.pcomment:not(:hover):not(:focus-within) .reactions:has(> .reaction-add:only-child),
+.msg:not(:hover):not(:focus-within) .reactions:has(> .reaction-add:only-child) { display: none; } /* 반응이 없으면 ＋ 는 올렸을 때만 */
 .pcomment__text { margin-top: 3px; font-size: 14px; line-height: 1.6; color: var(--text-2); }
 .pcomments__form { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); }
 .pcomments__form textarea { width: 100%; min-height: 40px; max-height: 220px; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 1.55; field-sizing: content; }

@@ -80,7 +80,7 @@ function Nav({ me }) {
       </div>
       <div className="landing__actions">
         <LangToggle />
-        {!me?.user && <a className="btn btn--ghost btn--sm" href={loginHref('/home')}><GoogleG />{t('로그인')}</a>}
+        {!me?.user && <a className="btn btn--ghost btn--sm landing__login" href={loginHref('/home')}><GoogleG />{t('로그인')}</a>}
         <Link className="btn btn--primary btn--sm" to="/home">{t('들어가기')} <Arrow /></Link>
       </div>
     </nav>

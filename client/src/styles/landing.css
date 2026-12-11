@@ -103,7 +103,9 @@ pre.landing__fdemo { margin: 0; color: var(--tok-str); white-space: pre-wrap; li
 .landing__footer > small:last-child { text-align: right; }
 
 @media (max-width: 980px) {
-  .landing__hero, .landing__features article { grid-template-columns: 1fr; }
+  .landing__hero, .landing__features article { grid-template-columns: minmax(0, 1fr); }
+  .landing__hero > *, .landing__features article > * { min-width: 0; }
+  .landing__log { overflow: hidden; }
   .landing__links { display: none; }
   .landing__nav { justify-content: space-between; }
   .landing__log { width: auto; margin-left: 0; }
@@ -111,6 +113,21 @@ pre.landing__fdemo { margin: 0; color: var(--tok-str); white-space: pre-wrap; li
   .landing__stats { grid-template-columns: 1fr 1fr; gap: 18px 0; }
 }
 @media (max-width: 640px) {
+  .landing__nav { gap: 10px; height: 60px; }
+  .landing__brand small { display: none; }
+  .landing__brand strong { font-size: 16px; }
+  .landing__actions { gap: 6px; }
+  .landing__login { display: none; } /* 모바일에선 본문의 "Google로 시작하기"가 같은 일을 해요 */
+  .landing__actions .btn { padding: 0 10px; }
+  .landing__hero { padding: 40px 0 24px; gap: 32px; }
+  .landing__copy h1 { font-size: clamp(32px, 9vw, 40px); letter-spacing: -1px; }
+  .landing__copy > p { font-size: 15px; }
+  .landing__cta .btn { flex: 1 1 auto; justify-content: center; }
+  .landing__url { max-width: none; }
+  .landing__urlbox code { font-size: 12px; }
+  .landing__stats strong { font-size: 24px; }
+  .landing__sec { padding-top: 64px; }
+  .landing__band { margin-top: 72px; padding: 44px 18px; }
   .landing__clients ul, .landing__steps, .landing__features, .landing__recent { grid-template-columns: 1fr; }
   .landing__footer { grid-template-columns: 1fr; }
   .landing__footer nav { gap: 32px; }
