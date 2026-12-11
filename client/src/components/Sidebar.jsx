@@ -36,7 +36,7 @@ function UserBlock({ me }) {
         : <span className="group-box__pic group-box__pic--initial">{me.user.name.slice(0, 1)}</span>}
       <div>
         <strong>{me.user.name}</strong>
-        <small>{n ? `에이전트 ${n}개${me.group.stage ? ` · ${me.group.stage}단계` : ''}` : '에이전트 연결 전'}</small>
+        <small>{n ? `에이전트 ${n}개` : '에이전트 연결 전'}</small>
       </div>
       <button type="button" onClick={logout}>로그아웃</button>
     </div>

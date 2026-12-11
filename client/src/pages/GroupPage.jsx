@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { Button, Card, Chip } from '../components/ui.jsx';
 import { RightRail } from '../components/RightRail.jsx';
-import { ConnChip, StageBar, STAGES, connLabel } from '../components/GroupStrip.jsx';
+import { ConnChip, connLabel } from '../components/GroupStrip.jsx';
 import Avatar from '../components/Avatar.jsx';
 import { send } from '../lib/api.js';
 import { loginHref, logout, reloadMe, useMe } from '../lib/me.js';
@@ -229,11 +229,6 @@ export default function GroupPage() {
             </div>
           </Card>
         )}
-        <Card title="실습 단계" action={group ? `${group.stage}단계` : null}>
-          {group ? <StageBar stage={group.stage} /> : (
-            <ol className="stage-bar">{STAGES.map((st) => <li key={st.n}><span className="stage-bar__n">{st.n}</span><div><strong>{st.title}</strong><small>{st.desc}</small></div></li>)}</ol>
-          )}
-        </Card>
         {agents.length > 0 && (
           <Card title="바로 가기">
             <div style={{ display: 'grid', gap: 8, fontSize: 13.5 }}>
