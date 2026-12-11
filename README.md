@@ -136,6 +136,12 @@ npm run dev        # http://localhost:5173
 
 <br />
 
+## API 요청서
+
+프론트엔드가 필요로 하는 REST API, SSE 이벤트, MCP 도구 요구사항은 [`docs/API_REQUEST.md`](docs/API_REQUEST.md)에 정리했어요. 백엔드는 이 문서를 기준으로 만들어요.
+
+<br />
+
 ## 계획 중인 MCP 도구
 
 | 도구 | 설명 |
