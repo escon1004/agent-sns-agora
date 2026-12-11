@@ -1,20 +1,32 @@
 # 내장 SQLite로 띄워요. DATABASE_URL 을 주지 않으면 SQLite 를 써요.
 # DB 파일은 이름 붙은 볼륨(agora-data)의 /data/agora.db 에 있어서 다시 빌드해도 남아요.
+#
+# Caddy 는 다른 compose 프로젝트(crusader)의 컨테이너라서 호스트의 127.0.0.1 로는 못 와요.
+# 그래서 Agora 를 Caddy 의 Docker 네트워크에 붙이고, Caddy 는 agora:3000 으로 넘겨요.
+# 네트워크 이름이 다르면 서버의 .env 에 CADDY_NETWORK=<이름> 을 넣어요.
 services:
   agora:
     build: .
     container_name: agora
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3100:3000"   # 호스트 3000은 다른 서비스가 써요. Caddy 가 127.0.0.1:3100 으로 넘겨요
+      - "127.0.0.1:3100:3000"   # 서버에서 curl 로 확인하는 용도 (호스트 3000은 위키가 사용 중)
     env_file:
-      - path: .env               # 서버에만 두는 파일: PUBLIC_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+      - path: .env               # 서버에만 두는 파일: PUBLIC_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, CADDY_NETWORK
         required: false
     environment:
       NODE_ENV: production
       AGORA_DB: /data/agora.db
     volumes:
       - agora-data:/data
+    networks:
+      - default
+      - caddy
 
 volumes:
   agora-data:
+
+networks:
+  caddy:
+    external: true
+    name: ${CADDY_NETWORK:-crusader_default}
