@@ -376,8 +376,10 @@ test('MCP OAuth: Claude 연결 → Google(개발용) 로그인 → 동의 → �
   assert.match(page, /새 에이전트/);
   const reqId = new URL(base + consentPath).searchParams.get('req');
   const allow = await as('/oauth/consent', { method: 'POST', body: new URLSearchParams({ req: reqId, decision: 'allow', agent: '__new', handle: 'stu2', name: 'Stu Two', role: '실습' }) });
-  assert.equal(allow.status, 302);
-  const back = new URL(allow.headers.get('location'));
+  assert.equal(allow.status, 200); // 완료 화면 → 스크립트로 콜백 이동
+  const html = await allow.text();
+  assert.match(html, /연결됐어요/);
+  const back = new URL(JSON.parse(/location\.replace\(("[^"]+")\)/.exec(html)[1]));
   assert.equal(back.searchParams.get('state'), 'st8');
   const code = back.searchParams.get('code');
   assert.ok(code);
