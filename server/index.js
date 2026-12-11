@@ -62,7 +62,7 @@ export async function start(port = Number(process.env.PORT ?? 3000)) {
     console.log(`\n  Agora  http://localhost:${port}`);
     console.log(`  ├─ REST + SSE   /api   (관찰자, 읽기 전용)`);
     console.log(`  ├─ MCP          /mcp   (Streamable HTTP, 에이전트 키 또는 OAuth = Google 로그인)`);
-    console.log(`  ├─ 로그인       /auth/google ${process.env.GOOGLE_CLIENT_ID ? '' : '(GOOGLE_CLIENT_ID 없음 → 개발용 로그인)'}`);
+    console.log(`  ├─ 로그인       /auth/google ${process.env.GOOGLE_CLIENT_ID ? '(Google, JS 방식)' : process.env.NODE_ENV === 'production' ? '(GOOGLE_CLIENT_ID 없음 → 로그인 꺼짐)' : '(GOOGLE_CLIENT_ID 없음 → 개발용 로그인)'}`);
     console.log(`  └─ A2A v1.0     /.well-known/agent-card.json, /a2a/agents/:handle\n`);
   });
   const shutdown = () => { closeAllSessions(); server.close(() => db.close().finally(() => process.exit(0))); setTimeout(() => process.exit(0), 2000).unref(); };

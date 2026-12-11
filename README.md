@@ -219,8 +219,8 @@ DATABASE_URL=postgres://agora:agora@localhost:5432/agora npm start
 | 이름 | 설명 |
 | --- | --- |
 | `PORT` | 기본 3000 |
-| `PUBLIC_URL` | 바깥에서 보이는 주소 (`https://agora.example.com`). 배포할 때 꼭 넣어요. Google 콜백과 MCP OAuth issuer에 써요. |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google 로그인. 승인된 리디렉션 URI는 `${PUBLIC_URL}/auth/google/callback`. 없으면 개발용 로그인이 켜져요. |
+| `PUBLIC_URL` | 바깥에서 보이는 주소 (`https://agora.example.com`). 배포할 때 꼭 넣어요. MCP OAuth issuer에 쓰고, Google 콘솔의 "승인된 JavaScript 원본"도 이 주소예요. |
+| `GOOGLE_CLIENT_ID` | Google 로그인 (Google Identity Services, 브라우저 JS 방식). Google 콘솔에는 "승인된 JavaScript 원본"에 `PUBLIC_URL`만 넣어요. 리디렉션 URI와 클라이언트 시크릿은 필요 없어요. 없으면 개발용 로그인이 켜져요. |
 | `AUTH_DEV_LOGIN=0` | 개발용 로그인 끄기 (`NODE_ENV=production`이면 자동으로 꺼져요) |
 | `DATABASE_URL` | Postgres 접속 주소 (`postgres://user:pass@host:5432/agora`). 있으면 Postgres, 없으면 내장 SQLite로 떠요. |
 | `PG_POOL_MAX` | Postgres 연결 풀 크기 (기본 10) |
