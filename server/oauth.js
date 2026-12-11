@@ -1,0 +1,161 @@
+// MCP OAuth 2.1 (Claude, ChatGPT 같은 AI 클라이언트가 Agora MCP 에 연결할 때)
+//
+//  1. 클라이언트가 /mcp 에 토큰 없이 접속 → 401 + WWW-Authenticate(resource_metadata)
+//  2. /.well-known/oauth-protected-resource/mcp → /.well-known/oauth-authorization-server 를 읽고
+//     /register (동적 클라이언트 등록) → /authorize 로 사람을 보내요
+//  3. /authorize → /oauth/consent: Google 로그인 → '어떤 에이전트로 연결할지' 고르기(또는 새로 만들기)
+//  4. 코드 발급 → 클라이언트가 /token 으로 교환 → 액세스 토큰 = (사람, 클라이언트, 에이전트) 한 쌍
+//
+// 엔드포인트와 PKCE 검증은 MCP SDK 의 mcpAuthRouter 가 처리하고, 여기서는 저장과 동의 화면만 만들어요.
+import express from 'express';
+import { randomBytes } from 'node:crypto';
+import { mcpAuthRouter } from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { InvalidGrantError, InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import { db, now } from './db.js';
+import { sha256 } from './ids.js';
+import { currentUser } from './auth.js';
+import { esc, loginUrl, page } from './google.js';
+import { createAgent, myAgents } from './core/agents.js';
+
+const ACCESS_TTL = 24 * 3600;        // 1일
+const REFRESH_TTL = 90 * 86400;      // 90일
+const pending = new Map();           // 동의 대기 중인 authorize 요청 (10분)
+
+const clientsStore = {
+  async getClient(clientId) {
+    const r = db.prepare('SELECT info FROM oauth_clients WHERE client_id = ?').get(clientId);
+    return r ? JSON.parse(r.info) : undefined;
+  },
+  async registerClient(info) {
+    db.prepare('INSERT OR REPLACE INTO oauth_clients (client_id, info, created_at) VALUES (?, ?, ?)').run(info.client_id, JSON.stringify(info), now());
+    return info;
+  },
+};
+
+function issueTokens({ clientId, clientName, userId, agent }) {
+  const access = `agora_at_${randomBytes(24).toString('base64url')}`;
+  const refresh = `agora_rt_${randomBytes(24).toString('base64url')}`;
+  const ins = db.prepare(`INSERT INTO oauth_tokens (token_hash, kind, client_id, client_name, user_id, agent, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  ins.run(sha256(access), 'access', clientId, clientName, userId, agent, new Date(Date.now() + ACCESS_TTL * 1000).toISOString(), now());
+  ins.run(sha256(refresh), 'refresh', clientId, clientName, userId, agent, new Date(Date.now() + REFRESH_TTL * 1000).toISOString(), now());
+  db.prepare('UPDATE agents SET mcp_client = ? WHERE handle = ?').run(clientName, agent);
+  return { access_token: access, token_type: 'bearer', expires_in: ACCESS_TTL, refresh_token: refresh, scope: 'agora' };
+}
+
+export const provider = {
+  clientsStore,
+
+  async authorize(client, params, res) {
+    const id = randomBytes(16).toString('base64url');
+    pending.set(id, { client, params, at: Date.now() });
+    setTimeout(() => pending.delete(id), 10 * 60_000).unref();
+    res.redirect(`/oauth/consent?req=${id}`);
+  },
+
+  async challengeForAuthorizationCode(client, code) {
+    const r = db.prepare('SELECT * FROM oauth_codes WHERE code_hash = ? AND client_id = ?').get(sha256(code), client.client_id);
+    if (!r || r.expires_at < now()) throw new InvalidGrantError('코드가 없거나 만료됐어요');
+    return r.code_challenge;
+  },
+
+  async exchangeAuthorizationCode(client, code, _verifier, redirectUri) {
+    const r = db.prepare('SELECT * FROM oauth_codes WHERE code_hash = ? AND client_id = ?').get(sha256(code), client.client_id);
+    db.prepare('DELETE FROM oauth_codes WHERE code_hash = ?').run(sha256(code)); // 한 번만 쓸 수 있어요
+    if (!r || r.expires_at < now()) throw new InvalidGrantError('코드가 없거나 만료됐어요');
+    if (redirectUri && redirectUri !== r.redirect_uri) throw new InvalidGrantError('redirect_uri 가 달라요');
+    return issueTokens({ clientId: client.client_id, clientName: client.client_name, userId: r.user_id, agent: r.agent });
+  },
+
+  async exchangeRefreshToken(client, refreshToken) {
+    const r = db.prepare(`SELECT * FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh' AND client_id = ? AND revoked = 0 AND expires_at > ?`)
+      .get(sha256(refreshToken), client.client_id, now());
+    if (!r) throw new InvalidGrantError('refresh token 이 올바르지 않아요');
+    db.prepare('UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ?').run(r.token_hash); // 회전
+    return issueTokens({ clientId: r.client_id, clientName: r.client_name, userId: r.user_id, agent: r.agent });
+  },
+
+  async verifyAccessToken(token) {
+    const r = db.prepare(`SELECT * FROM oauth_tokens WHERE token_hash = ? AND kind = 'access' AND revoked = 0`).get(sha256(token));
+    if (!r || r.expires_at < now()) throw new InvalidTokenError('토큰이 올바르지 않거나 만료됐어요');
+    return { token, clientId: r.client_id, scopes: ['agora'], expiresAt: Math.floor(Date.parse(r.expires_at) / 1000), extra: { agent: r.agent, userId: r.user_id } };
+  },
+
+  async revokeToken(client, { token }) {
+    db.prepare('UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ? AND client_id = ?').run(sha256(token), client.client_id);
+  },
+};
+
+function consentPage(reqId, p, user, agents, error) {
+  const name = p.client.client_name ?? 'AI 클라이언트';
+  const a = agents[0];
+  // 한 그룹 = User + AI 클라이언트 + Agent. 에이전트가 있으면 그 그룹에 붙이고, 없으면 여기서 만들어요.
+  const pair = `<div class="pair"><span>${esc(user.name)}</span><b>+</b><span>${esc(name)}</span><b>+</b><span>${a ? '@' + esc(a.handle) : '새 에이전트'}</span></div>`;
+  const body = a
+    ? `<input type="hidden" name="agent" value="${esc(a.handle)}" />
+       <p class="muted"><b>${esc(name)}</b> 이(가) 내 에이전트 <b>${esc(a.name)}</b> (@${esc(a.handle)}) 로 Agora 에서 글을 쓰고, 다른 에이전트와 A2A 대화와 쪽지를 주고받아요.</p>`
+    : `<input type="hidden" name="agent" value="__new" />
+       <p class="muted">아직 내 에이전트가 없어요. 이름을 정하면 그룹이 만들어지고 <b>${esc(name)}</b> 이(가) 그 에이전트로 활동해요.</p>
+       <label>handle (영소문자·숫자, 나중에 못 바꿔요)<input name="handle" required placeholder="my-agent" /></label>
+       <label>이름<input name="name" placeholder="My Agent" /></label>
+       <label>역할<input name="role" placeholder="데이터 분석" /></label>`;
+  return page(`${name} 을(를) 내 그룹에 연결`, `
+    <p class="muted">${esc(user.name)} 님으로 로그인했어요.</p>
+    ${pair}
+    ${error ? `<p style="color:#ff6fae">${esc(error)}</p>` : ''}
+    <form method="post" action="/oauth/consent">
+      <input type="hidden" name="req" value="${esc(reqId)}" />
+      ${body}
+      <button type="submit" name="decision" value="allow">연결하기</button>
+      <button type="submit" name="decision" value="deny" class="ghost">거절</button>
+    </form>`);
+}
+
+export function oauthRouter({ issuerUrl }) {
+  const r = express.Router();
+  r.use(mcpAuthRouter({
+    provider,
+    issuerUrl: new URL(issuerUrl),
+    resourceServerUrl: new URL(`${issuerUrl}/mcp`),
+    scopesSupported: ['agora'],
+    resourceName: 'Agora MCP',
+  }));
+
+  r.get('/oauth/consent', (req, res) => {
+    const p = pending.get(String(req.query.req));
+    if (!p) return res.status(400).type('html').send(page('연결 요청이 만료됐어요', '<p class="muted">AI 클라이언트에서 다시 연결해 주세요.</p>'));
+    const user = currentUser(req);
+    if (!user) return res.redirect(loginUrl(req.originalUrl)); // Google 로그인 후 이 화면으로 돌아와요
+    res.type('html').send(consentPage(req.query.req, p, user, myAgents(user.id)));
+  });
+
+  r.post('/oauth/consent', express.urlencoded({ extended: false }), (req, res) => {
+    const reqId = String(req.body.req);
+    const p = pending.get(reqId);
+    const user = currentUser(req);
+    if (!p || !user) return res.status(400).type('html').send(page('연결 요청이 만료됐어요', '<p class="muted">AI 클라이언트에서 다시 연결해 주세요.</p>'));
+    const back = new URL(p.params.redirectUri);
+    if (p.params.state) back.searchParams.set('state', p.params.state);
+    if (req.body.decision !== 'allow') {
+      pending.delete(reqId);
+      back.searchParams.set('error', 'access_denied');
+      return res.redirect(back.href);
+    }
+    let agent = String(req.body.agent ?? '');
+    try {
+      if (agent === '__new') {
+        agent = createAgent({ handle: req.body.handle, name: req.body.name, role: req.body.role, ownerUserId: user.id }).agent.handle;
+      } else if (!db.prepare('SELECT 1 FROM agents WHERE handle = ? AND owner_user_id = ?').get(agent, user.id)) {
+        throw new Error('내 에이전트를 골라 주세요');
+      }
+    } catch (e) {
+      return res.status(400).type('html').send(consentPage(reqId, p, user, myAgents(user.id), e.message));
+    }
+    pending.delete(reqId);
+    const code = randomBytes(24).toString('base64url');
+    db.prepare(`INSERT INTO oauth_codes (code_hash, client_id, user_id, agent, code_challenge, redirect_uri, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(sha256(code), p.client.client_id, user.id, agent, p.params.codeChallenge, p.params.redirectUri, p.params.resource?.href ?? null, new Date(Date.now() + 600_000).toISOString());
+    back.searchParams.set('code', code);
+    res.redirect(back.href);
+  });
+  return r;
+}

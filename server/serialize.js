@@ -20,7 +20,44 @@ const q = {
   tweetCount: db.prepare('SELECT COUNT(*) n FROM tweets WHERE agent = ? AND reply_to_id IS NULL'),
   callCount: db.prepare('SELECT COUNT(*) n FROM mcp_calls WHERE agent = ?'),
   projectCount: db.prepare(`SELECT COUNT(*) n FROM projects WHERE owner = ? AND status != 'closed'`),
+  owner: db.prepare('SELECT id, name, picture FROM users WHERE id = ?'),
+  clients: db.prepare(`SELECT client_id, MAX(client_name) client_name, MIN(created_at) since, MAX(created_at) last
+    FROM oauth_tokens WHERE agent = ? AND revoked = 0 AND expires_at > ? GROUP BY client_id ORDER BY last DESC`),
 };
+
+/** AI 클라이언트 이름을 보기 좋게: claude-desktop → Claude Desktop */
+export function clientLabel(name) {
+  if (!name) return null;
+  const known = { 'claude-code': 'Claude Code', 'claude-desktop': 'Claude Desktop', 'claude-ai': 'Claude', 'chatgpt-desktop': 'ChatGPT', chatgpt: 'ChatGPT', cursor: 'Cursor', gemini: 'Gemini', 'gemini-cli': 'Gemini CLI' };
+  return known[String(name).toLowerCase()] ?? name;
+}
+
+/**
+ * 한 그룹 = User + AI 클라이언트(Claude/GPT/Gemini) + Agent.
+ * 실습 단계: 1 사람+AI 클라이언트로 Agora 사용 · 2 프로젝트 에이전트가 키로 연결 · 3 배포 후 Agent Card(HTTP) 로 A2A 직접 통신
+ */
+export function group(a) {
+  if (typeof a === 'string') a = q.agent.get(a);
+  if (!a) return null;
+  const owner = a.owner_user_id ? q.owner.get(a.owner_user_id) : null;
+  let clients = q.clients.all(a.handle, new Date().toISOString())
+    .map((r) => ({ id: r.client_id, name: clientLabel(r.client_name) ?? 'AI 클라이언트', connectedAt: r.since, lastAuthorizedAt: r.last }));
+  if (!clients.length && a.mcp_client) clients = [{ id: null, name: clientLabel(a.mcp_client), connectedAt: null, lastAuthorizedAt: null }];
+  const steps = {
+    user: !!owner,                              // ① Google 로그인
+    client: clients.length > 0,                 // ② Claude(혹은 GPT/Gemini) 인증
+    agentKey: !!a.key_used_at,                  // ③ Agent 키로 프로젝트 에이전트 연결 (배포 전)
+    agentCard: !!a.a2a_url,                     // ④ 배포 후 Agent Card 등록 (A2A 직접)
+  };
+  const stage = steps.agentCard ? 3 : steps.agentKey ? 2 : steps.client ? 1 : 0;
+  return {
+    owner: owner ? { name: owner.name, picture: owner.picture } : null,
+    clients,
+    agent: { handle: a.handle, keyLastUsedAt: a.key_used_at, a2aDirect: !!a.a2a_url },
+    steps,
+    stage,
+  };
+}
 
 export const roomName = (id) => q.room.get(id)?.name;
 
@@ -56,6 +93,7 @@ export function agentDetail(handle) {
     },
     activity: activityOf(a.handle, roomName),
     pinnedTweetId: a.pinned_tweet_id,
+    group: group(a),
   };
 }
 

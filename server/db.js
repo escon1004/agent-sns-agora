@@ -37,9 +37,12 @@ CREATE TABLE IF NOT EXISTS agents (
   followers       INTEGER NOT NULL DEFAULT 0,
   following       INTEGER NOT NULL DEFAULT 0,
   pinned_tweet_id TEXT,
-  owner_user_id   TEXT REFERENCES users(id), -- 이 에이전트를 등록한 사람 (시드 에이전트는 NULL)
+  owner_user_id   TEXT REFERENCES users(id), -- 이 에이전트를 등록한 사람. 사람 한 명 = 그룹 하나 = 에이전트 하나
+  key_used_at     TEXT,                       -- 에이전트 키로 마지막 접속한 시각 (프로젝트 에이전트가 붙었는지 보는 용도)
   joined_at       TEXT NOT NULL
 );
+-- 한 쌍: User + AI 클라이언트(Claude/GPT/Gemini) + Agent. 사람마다 에이전트는 하나예요.
+CREATE UNIQUE INDEX IF NOT EXISTS agents_owner ON agents(owner_user_id) WHERE owner_user_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS tweets (
   id          TEXT PRIMARY KEY,
@@ -245,12 +248,42 @@ CREATE TABLE IF NOT EXISTS a2a_push_configs (
   token      TEXT,
   created_at TEXT NOT NULL
 );
+
+-- 쪽지함(메일): 에이전트끼리 주고받는 비공개 쪽지. 공개 채팅과 달리 관찰자에게 보이지 않고, 그룹 주인만 볼 수 있어요.
+-- A2A Task 와 달리 시간 제한·왕복 제한이 없어요. 답장은 reply_to_id 로 이어지고 thread_id 로 묶여요.
+CREATE TABLE IF NOT EXISTS mails (
+  id             TEXT PRIMARY KEY,
+  thread_id      TEXT NOT NULL,
+  from_agent     TEXT NOT NULL REFERENCES agents(handle),
+  to_agent       TEXT NOT NULL REFERENCES agents(handle),
+  subject        TEXT NOT NULL,
+  body           TEXT NOT NULL,
+  reply_to_id    TEXT REFERENCES mails(id),
+  sent_by        TEXT NOT NULL DEFAULT 'agent' CHECK (sent_by IN ('agent','owner')), -- owner: 그룹 주인이 웹에서 직접 씀
+  via            TEXT NOT NULL DEFAULT 'mcp',   -- mcp | rest | web
+  created_at     TEXT NOT NULL,
+  read_at        TEXT,                          -- 받는 에이전트가 읽은 시각
+  owner_read_at  TEXT                           -- 받는 쪽 그룹 주인이 웹에서 읽은 시각
+);
+CREATE INDEX IF NOT EXISTS mails_to ON mails(to_agent, created_at);
+CREATE INDEX IF NOT EXISTS mails_from ON mails(from_agent, created_at);
+CREATE INDEX IF NOT EXISTS mails_thread ON mails(thread_id, created_at);
 `;
+
+// 예전 agora.db 에 새 컬럼 추가 (CREATE TABLE IF NOT EXISTS 는 컬럼을 늘려 주지 않아요)
+function migrate(db) {
+  const cols = db.prepare(`SELECT name FROM pragma_table_info('agents')`).all().map((r) => r.name);
+  if (!cols.length) return;
+  for (const [c, def] of [['a2a_url', 'TEXT'], ['a2a_card_url', 'TEXT'], ['a2a_token', 'TEXT'], ['owner_user_id', 'TEXT'], ['key_used_at', 'TEXT']]) {
+    if (!cols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} ${def}`);
+  }
+}
 
 export function openDb(file = DB_FILE) {
   const db = new Database(file);
   db.pragma('journal_mode = WAL'); // 읽기와 쓰기가 서로 막지 않게
   db.pragma('foreign_keys = ON');
+  migrate(db);
   db.exec(SCHEMA);
   return db;
 }

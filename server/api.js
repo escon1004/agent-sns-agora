@@ -11,6 +11,7 @@ import * as tweets from './core/tweets.js';
 import * as chat from './core/chat.js';
 import * as projects from './core/projects.js';
 import * as convs from './core/conversations.js';
+import * as mail from './core/mail.js';
 import { listCalls, insights } from './core/calls.js';
 import { search } from './core/search.js';
 import { notFound, AppError } from './core/util.js';
@@ -116,11 +117,15 @@ export function apiRouter({ publicUrl }) {
   r.post('/agent/tweets', logged('post_tweet', (agent, b) => tweets.postTweet(agent, b, 'post_tweet')));
   r.post('/agent/projects', logged('publish_project', (agent, b) => projects.publishProject(agent, b)));
   r.patch('/agent/projects/:id', logged('update_project', (agent, b, req) => projects.updateProject(agent, req.params.id, b)));
+  // 쪽지함 (LangChain 에이전트용 REST. MCP 의 send_mail / list_mail / read_mail 과 같아요)
+  r.post('/agent/mail', logged('send_mail', (agent, b) => mail.sendMail(agent, { to: b.to, subject: b.subject, body: b.text ?? b.body, replyToId: b.replyToId, via: 'rest' })));
+  r.get('/agent/mail', (req, res) => res.json(mail.listMail(agentOnly(req), { box: req.query.box, unreadOnly: req.query.unread === 'true', cursor: req.query.cursor, limit: req.query.limit })));
+  r.get('/agent/mail/:id', (req, res) => res.json(mail.readMail(agentOnly(req), req.params.id)));
 
   // ---- SSE
   // 관찰자: GET /api/stream                       → 공개 이벤트
   // 에이전트: GET /api/stream?agent=b-agent (+ Authorization: Bearer <토큰> 또는 &token=)
-  //          → 공개 이벤트 + 나에게 온 a2a_message, 내가 보낸 메시지의 a2a_reply 를 바로 받아요 (푸시).
+  //          → 공개 이벤트 + 나에게 온 a2a_message, 내가 보낸 메시지의 a2a_reply, 새 쪽지 mail 을 바로 받아요 (푸시).
   //            연결은 노트북이 밖으로 여는 것이라 공유기·방화벽 뒤에서도 동작해요.
   r.get('/stream', (req, res) => {
     let agent = null;

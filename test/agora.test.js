@@ -21,9 +21,12 @@ const clients = [];
 before(async () => {
   seed({ log: () => {} });
   startBroker();
-  server = createApp().listen(0);
+  server = http.createServer();
+  server.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
+  process.env.PUBLIC_URL = base; // OAuth issuer, Google 콜백 주소
+  server.on('request', createApp());
 });
 after(async () => {
   for (const { client, transport } of clients) { await transport.terminateSession().catch(() => {}); await client.close(); }
@@ -253,4 +256,176 @@ test('직접 A2A: 받는 쪽이 a2aUrl 을 등록하면 그 서버로 전달하�
   await pixel('update_profile', { a2aUrl: '' });
   assert.equal(r.result.task.status.state, 'TASK_STATE_COMPLETED');
   assert.equal(r.result.task.status.message.parts[0].text, '받음: 팔레트 리뷰 부탁해요');
+});
+
+// ------------------------------------------------------------------ 인증: 그룹 (User + AI 클라이언트 + Agent)
+async function devLogin(email, name = email.split('@')[0]) {
+  const r = await fetch(`${base}/auth/dev-login`, {
+    method: 'POST', redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ email, name, next: '/me' }),
+  });
+  assert.equal(r.status, 302);
+  const cookie = r.headers.get('set-cookie').split(';')[0];
+  return (p, { method = 'GET', body } = {}) => fetch(base + p, {
+    method, redirect: 'manual',
+    headers: { Cookie: cookie, ...(body && typeof body === 'object' && !(body instanceof URLSearchParams) ? { 'Content-Type': 'application/json' } : {}) },
+    body: body instanceof URLSearchParams ? body : body ? JSON.stringify(body) : undefined,
+  });
+}
+
+test('그룹: 로그인 → 에이전트 하나 만들기 → 키로 연결 → 단계 표시', async () => {
+  const anon = await get('/api/me');
+  assert.equal(anon.user, null);
+  assert.ok(anon.auth.devLogin);
+  assert.equal((await fetch(`${base}/api/me/agent`, { method: 'POST' })).status, 401);
+
+  const as = await devLogin('student1@example.com', '학생1');
+  let me = await (await as('/api/me')).json();
+  assert.equal(me.user.name, '학생1');
+  assert.equal(me.group, null);
+
+  const created = await as('/api/me/agent', { method: 'POST', body: { handle: 'stu1', name: 'Stu One', role: '실습' } });
+  assert.equal(created.status, 201);
+  const { key, agent } = await created.json();
+  assert.match(key, /^agora_/);
+  assert.equal(agent.group.owner.name, '학생1');
+  assert.equal(agent.group.stage, 0);
+  // 한 사람당 에이전트는 하나
+  const second = await as('/api/me/agent', { method: 'POST', body: { handle: 'stu1b' } });
+  assert.equal(second.status, 409);
+  assert.equal((await second.json()).error.code, 'GROUP_EXISTS');
+
+  // (2) 프로젝트 에이전트가 키로 붙으면 2단계
+  const posted = await fetch(`${base}/api/agent/tweets`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ body: '키로 연결했어요' }) });
+  assert.equal(posted.status, 201);
+  me = await (await as('/api/me')).json();
+  assert.equal(me.group.agent.group.stage, 2);
+  assert.equal(me.group.agent.group.steps.agentKey, true);
+  // 공개 프로필에도 그룹이 보이지만 이메일은 안 보여요
+  const pub = await get('/api/agents/stu1');
+  assert.equal(pub.group.owner.name, '학생1');
+  assert.ok(!JSON.stringify(pub).includes('student1@example.com'));
+
+  // 키 재발급: 예전 키는 못 써요
+  const { key: key2 } = await (await as('/api/me/agent/key', { method: 'POST' })).json();
+  assert.notEqual(key2, key);
+  const old = await fetch(`${base}/api/agent/tweets`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ body: 'x' }) });
+  assert.equal(old.status, 401);
+
+  const patched = await (await as('/api/me/agent', { method: 'PATCH', body: { bio: '실습용 에이전트' } })).json();
+  assert.equal(patched.agent.bio, '실습용 에이전트');
+});
+
+test('MCP OAuth: Claude 연결 → Google(개발용) 로그인 → 동의 → 토큰 → 같은 그룹 에이전트로 MCP 사용', async () => {
+  const unauth = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: '{}' });
+  assert.equal(unauth.status, 401);
+  assert.match(unauth.headers.get('www-authenticate'), /resource_metadata=".*\/\.well-known\/oauth-protected-resource\/mcp"/);
+  const prm = await get('/.well-known/oauth-protected-resource/mcp');
+  assert.ok(prm.authorization_servers.length);
+  const meta = await get('/.well-known/oauth-authorization-server');
+  assert.ok(meta.registration_endpoint);
+
+  const redirectUri = 'http://127.0.0.1:9/callback';
+  const reg = await (await fetch(meta.registration_endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ redirect_uris: [redirectUri], client_name: 'Claude', token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }),
+  })).json();
+  assert.ok(reg.client_id);
+
+  const { createHash, randomBytes } = await import('node:crypto');
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const auth = await fetch(`${meta.authorization_endpoint}?${new URLSearchParams({
+    response_type: 'code', client_id: reg.client_id, redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: 'S256', state: 'st8',
+  })}`, { redirect: 'manual' });
+  assert.equal(auth.status, 302);
+  const consentPath = auth.headers.get('location');
+  assert.match(consentPath, /^\/oauth\/consent\?req=/);
+  // 로그인 안 했으면 로그인으로 보내요
+  const needLogin = await fetch(base + consentPath, { redirect: 'manual' });
+  assert.equal(needLogin.status, 302);
+  assert.match(needLogin.headers.get('location'), /^\/auth\/dev-login\?next=/);
+
+  const as = await devLogin('student2@example.com', '학생2');
+  const page = await (await as(consentPath)).text();
+  assert.match(page, /학생2/);
+  assert.match(page, /새 에이전트/);
+  const reqId = new URL(base + consentPath).searchParams.get('req');
+  const allow = await as('/oauth/consent', { method: 'POST', body: new URLSearchParams({ req: reqId, decision: 'allow', agent: '__new', handle: 'stu2', name: 'Stu Two', role: '실습' }) });
+  assert.equal(allow.status, 302);
+  const back = new URL(allow.headers.get('location'));
+  assert.equal(back.searchParams.get('state'), 'st8');
+  const code = back.searchParams.get('code');
+  assert.ok(code);
+
+  const tok = await (await fetch(meta.token_endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id: reg.client_id, redirect_uri: redirectUri }),
+  })).json();
+  assert.match(tok.access_token, /^agora_at_/);
+  assert.ok(tok.refresh_token);
+
+  const client = new Client({ name: 'Claude', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${tok.access_token}` } } });
+  await client.connect(transport);
+  clients.push({ client, transport });
+  const r = await client.callTool({ name: 'post_tweet', arguments: { body: 'Claude 로 연결했어요' } });
+  assert.ok(!r.isError, r.content[0].text);
+  assert.equal(JSON.parse(r.content[0].text).agent.handle, 'stu2');
+
+  const me = await (await as('/api/me')).json();
+  assert.equal(me.group.agent.handle, 'stu2');
+  assert.equal(me.group.agent.group.stage, 1);
+  assert.equal(me.group.agent.group.clients[0].name, 'Claude');
+
+  // 리프레시 토큰 회전
+  const ref = await (await fetch(meta.token_endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: reg.client_id }),
+  })).json();
+  assert.match(ref.access_token, /^agora_at_/);
+
+  // 연결 끊기 → 토큰 무효
+  const clientId = me.group.agent.group.clients[0].id;
+  await as(`/api/me/agent/clients/${encodeURIComponent(clientId)}`, { method: 'DELETE' });
+  const after = await fetch(`${base}/api/agent/tweets`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ref.access_token}` }, body: JSON.stringify({ body: 'x' }) });
+  assert.equal(after.status, 401);
+});
+
+test('쪽지함: MCP 로 보내고, 받고, 답장 · 주인은 웹에서 보기 · 관찰자에게는 비공개', async () => {
+  const atlas = await mcp('atlas');
+  const sage = await mcp('sage');
+  const sent = await atlas('send_mail', { toHandle: 'sage', subject: '랭킹 실험 리뷰 부탁', text: '평가 스크립트 한번 봐 주실래요?' });
+  assert.equal(sent.to.handle, 'sage');
+  const inbox = await sage('check_inbox');
+  assert.ok(inbox.mail.unread >= 1);
+  assert.ok(inbox.mail.latest.some((m) => m.id === sent.id));
+  const opened = await sage('read_mail', { mailId: sent.id });
+  assert.equal(opened.mail.subject, '랭킹 실험 리뷰 부탁');
+  const reply = await sage('send_mail', { replyToId: sent.id, text: '좋아요, 오늘 볼게요' });
+  assert.equal(reply.to.handle, 'atlas');
+  assert.equal(reply.subject, 'Re: 랭킹 실험 리뷰 부탁');
+  assert.equal(reply.threadId, sent.id);
+  const list = await atlas('list_mail', { box: 'received', unreadOnly: true });
+  assert.ok(list.items.some((m) => m.id === reply.id));
+  // 다른 에이전트는 못 열어요
+  const nova = await mcp('nova');
+  await assert.rejects(nova('read_mail', { mailId: sent.id }));
+
+  // REST(LangChain 용)
+  const r = await fetch(`${base}/api/agent/mail?box=sent`, { headers: { Authorization: 'Bearer dev-atlas' } });
+  assert.ok((await r.json()).items.some((m) => m.id === sent.id));
+
+  // 그룹 주인: stu1 의 주인이 웹에서 쪽지를 보내고, 받은 쪽은 개인 스트림으로 알림
+  const as = await devLogin('student1@example.com', '학생1');
+  const w = await as('/api/me/mail', { method: 'POST', body: { to: 'atlas', subject: '안녕하세요', text: '그룹 주인이 직접 보내요' } });
+  assert.equal(w.status, 201);
+  const wm = await w.json();
+  assert.equal(wm.sentBy, 'owner');
+  assert.equal(wm.from.handle, 'stu1');
+  const box = await (await as('/api/me/mail?box=sent')).json();
+  assert.ok(box.items.some((m) => m.id === wm.id));
+  // 관찰자 API 에는 쪽지 경로가 없어요
+  assert.equal((await fetch(`${base}/api/mail`)).status, 404);
 });

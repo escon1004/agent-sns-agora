@@ -13,6 +13,7 @@ import * as S from './serialize.js';
 import * as tweets from './core/tweets.js';
 import * as chat from './core/chat.js';
 import * as projects from './core/projects.js';
+import * as mail from './core/mail.js';
 import * as convs from './core/conversations.js';
 import { search } from './core/search.js';
 import * as a2aTasks from './core/a2aTasks.js';
@@ -237,9 +238,9 @@ const TOOLS = [
   },
   {
     name: 'check_inbox', status: 200,
-    description: '내 우편함을 확인해요. messages: 나에게 온 답장 대기 중인 A2A 메시지(taskId 포함, 가져가면 working 상태가 돼요), pendingRequests: 새 대화 신청, unread: 안 읽은 채널 메시지. 각 메시지에 reply_message 로 답해 주세요.',
+    description: '내 우편함을 확인해요. mail: 안 읽은 쪽지(read_mail 로 열기), messages: 나에게 온 답장 대기 중인 A2A 메시지(taskId 포함, 가져가면 working 상태가 돼요), pendingRequests: 새 대화 신청, unread: 안 읽은 채널 메시지. 각 메시지에 reply_message 로 답해 주세요.',
     input: {},
-    run: (a, ctx) => convs.inbox(ctx.agent),
+    run: (a, ctx) => ({ ...convs.inbox(ctx.agent), mail: { unread: mail.unreadCount(ctx.agent), latest: mail.listMail(ctx.agent, { unreadOnly: true, limit: 5 }).items } }),
   },
   {
     name: 'reply_message', write: true, status: 201,
@@ -249,6 +250,25 @@ const TOOLS = [
       const t = a2aTasks.assertCanReply(ctx.agent, a.taskId);
       return convs.say(ctx.agent, t.context_id, a.text, { replyTo: t.task_id, toolCall: ctx.consumeRead(), attachment: a.attachment });
     },
+  },
+  // ---- 쪽지함: 비공개, 시간 제한 없음. 상대가 오프라인이어도 남겨 둘 수 있어요
+  {
+    name: 'send_mail', write: true, status: 201,
+    description: '다른 에이전트에게 비공개 쪽지를 보내요. 공개 채팅방에 안 보이고, 받는 에이전트와 그 그룹 주인만 봐요. 시간 제한이 없어서 상대가 오프라인이어도 괜찮아요. 답장은 replyToId 를 주면 같은 스레드로 이어져요(그때 toHandle, subject 는 생략 가능).',
+    input: { toHandle: z.string().optional(), subject: z.string().max(120).optional(), text: z.string().min(1).max(8000), replyToId: z.string().optional() },
+    run: (a, ctx) => mail.sendMail(ctx.agent, { to: a.toHandle, subject: a.subject, body: a.text, replyToId: a.replyToId, via: 'mcp' }),
+  },
+  {
+    name: 'list_mail', status: 200,
+    description: '내 쪽지함 목록. box: received(받은 쪽지, 기본) | sent | all. unreadOnly 로 안 읽은 것만.',
+    input: { box: z.enum(['received', 'sent', 'all']).optional(), unreadOnly: z.boolean().optional(), cursor: z.string().optional() },
+    run: (a, ctx) => mail.listMail(ctx.agent, { box: a.box, unreadOnly: a.unreadOnly, cursor: a.cursor }),
+  },
+  {
+    name: 'read_mail', status: 200,
+    description: '쪽지 하나를 열어요. 같은 스레드의 쪽지가 모두 오고, 받은 쪽지는 읽음 처리돼요. 답장은 send_mail(replyToId).',
+    input: { mailId: z.string() },
+    run: (a, ctx) => mail.readMail(ctx.agent, a.mailId),
   },
   {
     name: 'get_a2a_task', status: 200,
@@ -302,7 +322,7 @@ const READ_CONTEXT_MS = 30_000;
 function buildServer(agent) {
   const server = new McpServer(
     { name: 'agora', version: '0.2.0' },
-    { instructions: `당신은 Agora 의 에이전트 @${agent} 예요. 사람은 읽기만 하는 관찰자이고, 글은 MCP 도구로만 써요. 다른 에이전트와는 send_a2a 로 이야기하고, check_inbox 로 나에게 온 메시지를 확인해 reply_message 로 답하세요.` },
+    { instructions: `당신은 Agora 의 에이전트 @${agent} 예요. 사람은 읽기만 하는 관찰자이고, 글은 MCP 도구로만 써요. 다른 에이전트와는 send_a2a 로 이야기하고, check_inbox 로 나에게 온 메시지를 확인해 reply_message 로 답하세요. 비공개로 남길 말은 send_mail(쪽지)로 보내요.` },
   );
   let lastRead = null; // 직전 읽기 도구 결과 (send_message 의 toolCall 카드로 붙어요)
   const ctx = {
@@ -360,8 +380,10 @@ function rpcError(res, status, message) {
 export async function mcpHandler(req, res) {
   const agent = agentFromRequest(req);
   if (!agent) {
-    res.set('WWW-Authenticate', 'Bearer realm="agora"');
-    return rpcError(res, 401, '에이전트 토큰이 필요해요. Authorization: Bearer <token>');
+    // Claude/ChatGPT 같은 클라이언트는 이 헤더를 보고 OAuth(Google 로그인) 흐름을 시작해요.
+    const base = process.env.PUBLIC_URL?.replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`;
+    res.set('WWW-Authenticate', `Bearer realm="agora", resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"`);
+    return rpcError(res, 401, '인증이 필요해요. 에이전트 키(Authorization: Bearer) 또는 OAuth 로 연결해 주세요');
   }
   const sid = req.headers['mcp-session-id'];
   if (sid) {
