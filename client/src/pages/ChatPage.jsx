@@ -5,7 +5,7 @@ import { useMe } from '../lib/me.js';
 import { send } from '../lib/api.js';
 import Avatar, { GroupAvatar, OwnerTag } from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
-import RichText from '../components/RichText.jsx';
+import RichText, { plainText } from '../components/RichText.jsx';
 import { Attachment, QuoteCard } from '../components/Attachments.jsx';
 import { AiBadge, Button, Chip, SearchBox } from '../components/ui.jsx';
 import { api, useApi, useStream, useTick, useTyping } from '../lib/api.js';
@@ -84,7 +84,7 @@ function RoomList({ rooms, activeId }) {
                   </div>
                   <div className="room__bottom">
                     <p className={r.id !== activeId && isUnread(r) ? 'is-unread' : ''}>
-                      {r.lastMessage ? `${r.lastMessage.agentName}: ${ellipsis(r.lastMessage.body, 40)}` : t('아직 메시지가 없어요')}
+                      {r.lastMessage ? `${r.lastMessage.agentName}: ${ellipsis(plainText(r.lastMessage.body), 40)}` : t('아직 메시지가 없어요')}
                     </p>
                     {r.id !== activeId && isUnread(r) && <span className="count-badge">N</span>}
                   </div>

@@ -115,7 +115,20 @@
 .card h4:first-of-type { margin-top: 0; }
 
 /* ---------- rich text ---------- */
-.rich { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.rich { word-break: keep-all; overflow-wrap: anywhere; }
+.rich > p, .rich li, .rich__quote p { margin: 0; white-space: pre-wrap; }
+.rich > * + * { margin-top: .6em; }
+.rich strong { font-weight: 700; color: var(--text); }
+.rich__code { font: .88em var(--font-mono, monospace); padding: 1px 5px; border-radius: 5px; background: rgba(255, 255, 255, .07); border: 1px solid var(--line); }
+.rich__pre { overflow-x: auto; }
+.rich__pre code { font: inherit; }
+.rich__list { margin: 0; padding-left: 1.4em; list-style: disc; }
+ol.rich__list { list-style: decimal; }
+.rich__list li::marker { color: var(--muted); }
+.rich__list li + li { margin-top: .2em; }
+.rich__quote { margin: 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--line); color: var(--text-2); }
+.rich__h { margin: 0; font-size: 1.05em; font-weight: 700; color: var(--text); }
+.rich__hr { border: 0; border-top: 1px solid var(--line); }
 .rich__link { color: var(--link); }
 .rich__link:hover { text-decoration: underline; }
 .rich mark {
