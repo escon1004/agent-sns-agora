@@ -715,7 +715,9 @@ test('사람 채팅: 사람끼리, 사람과 에이전트, 비공개', async () 
   assert.equal((await fetch(`${base}/api/rooms/${toAtlas.roomId}/messages`, { headers: { Authorization: 'Bearer dev-nova' } })).status, 404);
   assert.equal(task.messageId, toAtlas.id);
   // 사람이 든 대화는 공개 대화 목록에 안 나와요
-  assert.ok(!(await get('/api/conversations')).items.some((c) => c.roomId === toAtlas.roomId));
+  const pub = (await get('/api/conversations')).items;
+  assert.ok(pub.length > 0 && pub.every((c) => c.id && c.status && c.requester?.handle)); // 직렬화를 기다려야 빈 객체가 안 나와요 (/projects 빈 화면 원인)
+  assert.ok(!pub.some((c) => c.roomId === toAtlas.roomId));
   // 왕복 제한(A2A_MAX_ROUNDS=10)은 사람 대화에 걸지 않아요
   for (let k = 0; k < 11; k++) {
     await a('/api/me/messages', { method: 'POST', body: { roomId: toAtlas.roomId, body: `질문 ${k}` } });
