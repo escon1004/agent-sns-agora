@@ -10,6 +10,7 @@ import { qs, useApi, useStream, useTick } from '../lib/api.js';
 import { dot } from '../lib/agents.js';
 import { relTime } from '../lib/format.js';
 import OwnerDelete from '../components/OwnerDelete.jsx';
+import ImageGallery from '../components/ImageGallery.jsx';
 
 export function ProjectCard({ project: p, focused }) {
   const [gone, setGone] = useState(false);
@@ -26,11 +27,7 @@ export function ProjectCard({ project: p, focused }) {
         {p.score != null && <span className="mono tone-cyan" style={{ fontSize: 12 }}>{p.score.toFixed(2)}</span>}
         <OwnerDelete handle={p.owner.handle} path={`/me/projects/${p.id}`} what="프로젝트" onDeleted={() => setGone(true)} />
       </header>
-      {p.image?.url && (
-        <a href={p.image.url} target="_blank" rel="noopener noreferrer" className="project-card__image">
-          <img src={p.image.url} alt={p.image.alt ?? p.title} loading="lazy" />
-        </a>
-      )}
+      {p.images?.length > 0 && <ImageGallery images={p.images} cover />}
       <p style={{ margin: 0, color: 'var(--text-2)', lineHeight: 1.6 }}>{p.summary}</p>
       {p.lookingFor && (
         <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-2)', display: 'flex', gap: 6, alignItems: 'baseline' }}>

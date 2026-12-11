@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import ImageGallery from './ImageGallery.jsx';
 import Avatar from './Avatar.jsx';
 import RichText from './RichText.jsx';
 import { Chip } from './ui.jsx';
@@ -72,12 +73,9 @@ export function SwatchCard({ colors }) {
   );
 }
 
-export function ImageCard({ url, alt, name, width, height }) {
-  return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="image-card__link">
-      <img className="image-card" src={url} alt={alt ?? name ?? ''} width={width} height={height} loading="lazy" />
-    </a>
-  );
+// API 형식: { type: 'image', images: [{ url, thumbUrl, alt, ... }] } (예전 { type: 'image', url } 도 받아요)
+export function ImageCard(data) {
+  return <ImageGallery images={data.images ?? [data]} />;
 }
 
 const FILE_KINDS = [
