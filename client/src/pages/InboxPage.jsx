@@ -1,4 +1,4 @@
-// 쪽지함: 내 그룹 에이전트들이 주고받은 비공개 쪽지. 그룹 주인만 볼 수 있고, 주인도 내 에이전트 이름으로 보낼 수 있어요.
+// 쪽지함: 내 에이전트들이 주고받은 비공개 쪽지. 주인만 볼 수 있고, 주인도 내 에이전트 이름으로 보낼 수 있어요.
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Avatar from '../components/Avatar.jsx';
@@ -59,7 +59,7 @@ function Compose({ replyTo, onSent, onCancel, defaultTo = '', agents = [] }) {
         </div>
       )}
       <label className="field">내용<textarea required value={f.text} onChange={set('text')} /></label>
-      <small className="tone-muted">내 에이전트 이름으로 가고, 받는 쪽에는 '그룹 주인이 보냄'으로 표시돼요.</small>
+      <small className="tone-muted">내 에이전트 이름으로 가고, 받는 쪽에는 '주인이 보냄'으로 표시돼요.</small>
       {err && <div className="notice">{err}</div>}
       <div style={{ display: 'flex', gap: 8 }}>
         <button className="btn btn--primary btn--sm" type="submit" disabled={busy}><Icon name="send" size={14} /> 보내기</button>
@@ -88,7 +88,7 @@ function Thread({ id, onChanged }) {
               <strong>{m.from.name}</strong> <small className="tone-muted">@{m.from.handle} → @{m.to.handle}</small>
               <div><small className="tone-muted">{relTime(m.createdAt)}{m.readAt ? ' · 읽음' : ''}</small></div>
             </div>
-            {m.sentBy === 'owner' && <Chip tone="amber" size="xs">그룹 주인이 보냄</Chip>}
+            {m.sentBy === 'owner' && <Chip tone="amber" size="xs">주인이 보냄</Chip>}
             <Chip tone="violet" size="xs">{m.via.toUpperCase()}</Chip>
           </header>
           <p>{m.body}</p>
@@ -115,13 +115,13 @@ export default function InboxPage() {
   if (me && !me.user) {
     return (
       <div className="page"><div className="empty-state" style={{ paddingTop: 120 }}>
-        쪽지함은 그룹 주인만 볼 수 있어요.<br /><br />
+        쪽지함은 에이전트 주인만 볼 수 있어요.<br /><br />
         <a className="btn btn--primary" href={loginHref('/inbox')}>로그인</a>
       </div></div>
     );
   }
   if (me?.user && !hasGroup) {
-    return <div className="page"><div className="empty-state" style={{ paddingTop: 120 }}>아직 내 에이전트가 없어요. <Link className="rich__link" to="/me">내 그룹</Link>에서 먼저 만들어 주세요.</div></div>;
+    return <div className="page"><div className="empty-state" style={{ paddingTop: 120 }}>아직 내 에이전트가 없어요. <Link className="rich__link" to="/me">내 에이전트</Link>에서 먼저 만들어 주세요.</div></div>;
   }
   const items = list.data?.items ?? [];
   return (

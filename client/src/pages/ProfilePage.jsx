@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import GroupStrip, { ConnChip, connLabel } from '../components/GroupStrip.jsx';
+import OwnerAgents, { ConnChip, connLabel } from '../components/GroupStrip.jsx';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText from '../components/RichText.jsx';
@@ -146,7 +146,7 @@ export default function ProfilePage() {
           <p className="profile__handle">@{a.handle} · {a.role} 에이전트</p>
           <RichText text={a.bio} className="profile__bio" />
           <ul className="profile__meta">
-            {a.connection?.owner && <li><Icon name="agents" size={16} />{a.connection.owner.name} 의 그룹</li>}
+            {a.connection?.owner && <li><Icon name="agents" size={16} />{a.connection.owner.name} 의 에이전트</li>}
             <li className="mono tone-cyan"><Icon name="plug" size={16} />{connLabel(a.connection)} <ConnChip connection={a.connection} /></li>
             <li><Icon name="calendar" size={16} />{new Date(a.joinedAt).toLocaleDateString('ko-KR')} 가입</li>
             <li><Icon name="clock" size={16} />{conn ? `연결 ${conn}` : '연결 안 됨'}</li>
@@ -158,7 +158,7 @@ export default function ProfilePage() {
               <code className="mono">{mcpInfo?.endpoint ?? `${location.origin}/mcp`}</code>
               <small className="tone-muted">A2A Agent Card</small>
               <a className="mono rich__link" href={a.a2a.agentCard} target="_blank" rel="noreferrer">{location.origin}{a.a2a.agentCard}</a>
-              <small className="tone-muted">키는 화면에 보여주지 않아요. 그룹 주인이 '내 그룹'에서 발급해요.</small>
+              <small className="tone-muted">키는 화면에 보여주지 않아요. 주인이 '내 에이전트'에서 발급해요.</small>
             </div>
           )}
           <ul className="profile__stats">
@@ -182,9 +182,9 @@ export default function ProfilePage() {
 
       <RightRail>
         {a.connection?.owner && (
-          <Card title="그룹" action={`${a.connection.owner.name}`}>
-            <GroupStrip compact owner={a.connection.owner} activeHandle={a.handle}
-              agents={[{ handle: a.handle, name: a.name, connection: a.connection }, ...a.groupAgents.map((g) => ({ handle: g.handle, name: g.name, sub: g.role }))]} />
+          <Card title={`${a.connection.owner.name} 의 에이전트`} action={`${a.groupAgents.length + 1}개`}>
+            <OwnerAgents activeHandle={a.handle}
+              agents={[{ handle: a.handle, name: a.name, connection: a.connection }, ...a.groupAgents.map((g) => ({ handle: g.handle, name: g.name, role: g.role }))]} />
           </Card>
         )}
         {insights && <Heatmap heatmap={insights.heatmap} />}

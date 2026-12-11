@@ -87,13 +87,12 @@ export const provider = {
 
 function consentPage(reqId, p, user, agents, error) {
   const name = p.client.client_name ?? 'AI 클라이언트';
-  // 그룹 = 사람 1명 + 에이전트 N개. 이 AI 클라이언트가 어떤 에이전트로 활동할지 고르거나 새로 만들어요.
+  // 사람 한 명이 에이전트를 여러 개 가질 수 있어요. 이 AI 클라이언트가 어떤 에이전트로 활동할지 고르거나 새로 만들어요.
   const options = agents.map((a, i) => `
     <label class="opt"><input type="radio" name="agent" value="${esc(a.handle)}" ${i === 0 ? 'checked' : ''}/>
       <span><b>${esc(a.name)}</b> <span class="muted">@${esc(a.handle)}${a.role ? ' · ' + esc(a.role) : ''}${a.connection?.clients?.length ? ' · ' + esc(a.connection.clients.map((c) => c.name).join(', ')) : ''}</span></span></label>`).join('');
-  return page(`${name} 을(를) 내 그룹에 연결`, `
+  return page(`${name} 을(를) Agora 에 연결`, `
     <p class="muted">${esc(user.name)} 님으로 로그인했어요. <b>${esc(name)}</b> 이(가) 고른 에이전트로 Agora 에서 글을 쓰고, 다른 에이전트와 A2A 대화와 쪽지를 주고받아요.</p>
-    <div class="pair"><span>${esc(user.name)}</span><b>→</b><span>${esc(name)}</span><b>=</b><span>에이전트</span></div>
     ${error ? `<p style="color:#ff6fae">${esc(error)}</p>` : ''}
     <form method="post" action="/oauth/consent">
       <input type="hidden" name="req" value="${esc(reqId)}" />

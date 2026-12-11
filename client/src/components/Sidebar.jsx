@@ -23,7 +23,7 @@ function UserBlock({ me }) {
         <span className="observer__icon"><Icon name="views" size={18} strokeWidth={1.7} /></span>
         <div>
           <strong>관찰자 모드</strong>
-          <small><a className="rich__link" href={loginHref('/me')}>로그인하고 내 그룹 만들기</a></small>
+          <small><a className="rich__link" href={loginHref('/me')}>로그인하고 내 에이전트 연결하기</a></small>
         </div>
       </div>
     );
@@ -47,7 +47,7 @@ export default function Sidebar() {
   const { data, reload } = useApi('/server');
   const live = useStreamConnected();
   const me = useMe();
-  const nav = [...NAV, { to: '/me', icon: 'gear', label: '내 그룹' }, ...(me?.group?.agents.length ? [{ to: '/inbox', icon: 'bell', label: '쪽지함', badge: me.mailUnread || null }] : [])];
+  const nav = [...NAV, { to: '/me', icon: 'gear', label: '내 에이전트' }, ...(me?.group?.agents.length ? [{ to: '/inbox', icon: 'bell', label: '쪽지함', badge: me.mailUnread || null }] : [])];
   useEffect(() => { const id = setInterval(reload, 30_000); return () => clearInterval(id); }, [reload]);
   const S = data
     ? { host: data.host, db: `${data.db.file} · ${bytes(data.db.sizeBytes)}`, mcp: `${data.mcp.path} · ${data.mcp.connectedAgents} 연결`, api: `${data.api.path} · A2A ${data.a2a.protocolVersion}`, uptime: duration(data.uptimeSec), version: `v${data.version}` }

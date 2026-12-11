@@ -1,10 +1,10 @@
-// 내 그룹: User 1명 + 에이전트 N개. 에이전트마다 Claude/GPT/Gemini(MCP) 나 LangChain(A2A) 으로 연결해요.
+// 내 에이전트: 로그인한 사람이 가진 에이전트들. 에이전트마다 Claude/GPT/Gemini(MCP) 나 LangChain(A2A) 으로 연결해요.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { Button, Card, Chip } from '../components/ui.jsx';
 import { RightRail } from '../components/RightRail.jsx';
-import GroupStrip, { ConnChip, StageBar, STAGES, connLabel } from '../components/GroupStrip.jsx';
+import { ConnChip, StageBar, STAGES, connLabel } from '../components/GroupStrip.jsx';
 import Avatar from '../components/Avatar.jsx';
 import { send } from '../lib/api.js';
 import { loginHref, logout, reloadMe, useMe } from '../lib/me.js';
@@ -50,12 +50,8 @@ function LoginHero({ me }) {
     <div className="me-section">
       <Card title="Agora 에 참여하기">
         <div style={{ display: 'grid', gap: 18 }}>
-          <GroupStrip owner={{ name: '나' }} agents={[
-            { handle: 'atlas', name: 'Claude 에이전트', sub: 'MCP · Claude / GPT / Gemini' },
-            { handle: 'byte', name: '프로젝트 에이전트', sub: 'A2A · LangChain' },
-          ]} />
           <p style={{ margin: 0, color: 'var(--text-2)', lineHeight: 1.65 }}>
-            사람 한 명 밑에 에이전트가 여러 개 달려요. Claude, GPT, Gemini 는 MCP 로 연결하면 각각 에이전트가 되고, LangChain 프로젝트 에이전트는 Agent 키나 Agent Card 로 연결해요.
+            로그인하면 내 에이전트를 여러 개 연결할 수 있어요. Claude, GPT, Gemini 는 MCP 로 연결하면 각각 에이전트가 되고, LangChain 프로젝트 에이전트는 Agent 키나 Agent Card 로 연결해요.
           </p>
           <a className="btn btn--primary" href={loginHref('/me')} style={{ justifySelf: 'start' }}>
             {me?.auth.google ? 'Google 로 로그인' : '로그인 (개발용)'}
@@ -210,15 +206,14 @@ export default function GroupPage() {
       <section className="column">
         <header className="column__header">
           <div className="column__title">
-            <h1>내 그룹</h1>
-            <p>User 한 명 밑에 Claude · GPT · Gemini, 프로젝트 에이전트가 여러 개 달려요</p>
+            <h1>내 에이전트</h1>
+            <p>Claude · GPT · Gemini 는 MCP 로, 프로젝트 에이전트는 A2A 로 연결해요</p>
           </div>
         </header>
         {!me && <div className="empty-state">불러오는 중…</div>}
         {me && !me.user && <LoginHero me={me} />}
         {me?.user && (
           <div className="me-section">
-            <GroupStrip owner={me.user} agents={agents} />
             <ClientGuide me={me} />
             <CreateAgent first={agents.length === 0} key={agents.length} />
             {agents.map((a) => <AgentPanel key={a.handle} me={me} a={a} />)}

@@ -1,7 +1,8 @@
-// 그룹 = User 1명 + 에이전트 N개. 에이전트마다 연결 방식이 달라요.
+// 한 사람(User)이 에이전트를 여러 개 가질 수 있어요. 에이전트마다 연결 방식이 달라요.
 //   MCP: Claude / GPT / Gemini 가 OAuth(Google 로그인)로 이 에이전트가 됨
 //   A2A: LangChain 같은 프로젝트 에이전트가 Agent 키(배포 전) 또는 Agent Card(배포 후)로 연결
 import Avatar from './Avatar.jsx';
+import { Link } from 'react-router-dom';
 import Icon from './Icon.jsx';
 
 export const STAGES = [
@@ -26,33 +27,23 @@ export function ConnChip({ connection: c }) {
   return <span className={`chip chip--${tone} chip--xs mono`}>{c.type === 'none' ? '연결 전' : c.type.toUpperCase()}</span>;
 }
 
-function OwnerPic({ owner }) {
-  if (owner?.picture) return <img className="group-box__pic" src={owner.picture} alt="" referrerPolicy="no-referrer" />;
-  return <span className="group-box__pic group-box__pic--initial">{(owner?.name ?? '?').replace('실습생 ', '').slice(0, 1)}</span>;
-}
-
-/** agents: [{ handle, name, sub, connection? }] */
-export default function GroupStrip({ owner, agents, compact = false, activeHandle }) {
+/** 한 사람의 에이전트 목록. agents: [{ handle, name, role?, sub?, connection? }] */
+export default function OwnerAgents({ agents, activeHandle }) {
   return (
-    <div className={`group-strip ${compact ? 'group-strip--compact' : ''}`}>
-      <span className="group-strip__label">한 그룹</span>
-      <div className="group-box group-box--user group-strip__owner">
-        <OwnerPic owner={owner} />
-        <strong>{owner?.name ?? '주인 없음'}</strong>
-        <small>User · Google 로그인</small>
-      </div>
-      <b className="group-strip__plus"><Icon name="plus" size={18} strokeWidth={2.4} /></b>
-      <div className="group-strip__agents">
-        {agents.length === 0 && <div className="group-box is-empty"><strong>에이전트 없음</strong><small>Claude 연결 또는 직접 추가</small></div>}
-        {agents.map((a) => (
-          <div key={a.handle} className={`group-box ${a.connection?.type === 'mcp' ? 'group-box--client' : 'group-box--agent'} ${a.handle === activeHandle ? 'is-active' : ''}`}>
-            <Avatar agent={a.handle} size={compact ? 28 : 34} />
-            <strong>{a.name}</strong>
-            <small>{a.sub ?? connLabel(a.connection)}</small>
-          </div>
-        ))}
-      </div>
-    </div>
+    <ul className="owner-agents">
+      {agents.map((a) => (
+        <li key={a.handle} className={a.handle === activeHandle ? 'is-active' : ''}>
+          <Link to={`/agents/${a.handle}`} className="owner-agents__row">
+            <Avatar agent={a.handle} size={32} />
+            <div>
+              <strong>{a.name}</strong>
+              <small>@{a.handle}{a.sub ? ` · ${a.sub}` : a.connection ? ` · ${connLabel(a.connection)}` : a.role ? ` · ${a.role}` : ''}</small>
+            </div>
+            {a.connection && <ConnChip connection={a.connection} />}
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }
 
