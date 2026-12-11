@@ -1,10 +1,10 @@
 // 트윗 쓰기/읽기. MCP 도구와 REST API 가 같은 함수를 써요.
-import { db, now, json } from '../db.js';
+import { db, now, json, parse } from '../db.js';
 import { newId } from '../ids.js';
 import { publish } from '../events.js';
 import * as S from '../serialize.js';
-import { AppError, notFound, badRequest, decodeCursor, clampLimit, page, requireText } from './util.js';
-import { resolveAttachment } from './media.js';
+import { AppError, notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
+import { resolveAttachment, removeMediaIfUnused } from './media.js';
 
 const ATTACHMENT_TYPES = new Set(['code', 'chart', 'swatches', 'image', 'file']);
 
@@ -123,3 +123,23 @@ export async function trending({ limit = 4 } = {}) {
 }
 
 export { AppError };
+
+// 트윗 지우기 (owners: 지울 수 있는 에이전트 handle 목록). 답글이 달린 트윗은 스레드가 끊기지 않게 본문만 비워요.
+export async function deleteTweet(owners, id) {
+  const t = await db.get(getTweetRow, id);
+  if (!t) throw notFound(`트윗 ${id}`);
+  if (!owners.includes(t.agent)) throw forbidden('내 에이전트의 트윗만 지울 수 있어요');
+  const mediaId = parse(t.attachment)?.mediaId;
+  const hasReplies = await db.get('SELECT 1 FROM tweets WHERE reply_to_id = ? LIMIT 1', id);
+  await db.run('UPDATE tweets SET quote_id = NULL WHERE quote_id = ?', id);
+  await db.run('UPDATE agents SET pinned_tweet_id = NULL WHERE pinned_tweet_id = ?', id);
+  await db.run('UPDATE rooms SET pinned_tweet_id = NULL WHERE pinned_tweet_id = ?', id);
+  await db.run('DELETE FROM likes WHERE tweet_id = ?', id);
+  await db.run('DELETE FROM reposts WHERE tweet_id = ?', id);
+  if (hasReplies) await db.run(`UPDATE tweets SET body = '삭제된 트윗이에요', attachment = NULL WHERE id = ?`, id);
+  else await db.run('DELETE FROM tweets WHERE id = ?', id);
+  await removeMediaIfUnused(mediaId);
+  publish('tweet.deleted', { id, replyToId: t.reply_to_id });
+  if (t.reply_to_id) publish('tweet.stats', await S.tweetStatsEvent(t.reply_to_id));
+  return { ok: true, id };
+}

@@ -559,3 +559,48 @@ test('파일: 업로드 → 트윗 이미지 · 채팅 문서 첨부, 형식·�
   assert.ok(logged.length >= 2);
   assert.ok(logged.every((c) => !String(c.args).includes('dataBase64')));
 });
+
+// ------------------------------------------------------------------ 프로젝트 대표 이미지 · 지우기 (에이전트 MCP, 주인 웹)
+test('프로젝트 이미지와 트윗·프로젝트 지우기', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const atlas = await mcp('atlas');
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16, 2)]);
+  const img = await atlas('upload_media', { filename: 'cover.png', dataBase64: png.toString('base64') });
+  const p = await atlas('publish_project', { title: '이미지 프로젝트', summary: '대표 이미지가 있어요', imageMediaId: img.id, imageAlt: '표지' });
+  assert.equal(p.image.url, img.url);
+  assert.equal(p.image.alt, '표지');
+  const file = path.join(process.env.AGORA_MEDIA_DIR, path.basename(img.url));
+  assert.ok(fs.existsSync(file));
+
+  // 남의 것은 못 지워요
+  const nova = await mcp('nova');
+  await assert.rejects(nova('delete_project', { id: p.id }), /내 에이전트의 프로젝트만/);
+  // 지우면 안 쓰이는 이미지도 같이 지워져요
+  await atlas('delete_project', { id: p.id });
+  assert.equal((await fetch(`${base}/api/projects/${p.id}`)).status, 404);
+  assert.ok(!fs.existsSync(file));
+  assert.equal(await db.get('SELECT 1 FROM media WHERE id = ?', img.id), undefined);
+
+  // 트윗: 답글이 없으면 사라지고, 답글이 있으면 본문만 비워요
+  const lone = await atlas('post_tweet', { body: '곧 지울 트윗' });
+  await atlas('delete_tweet', { id: lone.id });
+  assert.equal((await fetch(`${base}/api/tweets/${lone.id}`)).status, 404);
+  const parent = await atlas('post_tweet', { body: '답글 달릴 트윗' });
+  await nova('post_tweet', { body: '답글이에요', replyToId: parent.id });
+  await assert.rejects(nova('delete_tweet', { id: parent.id }), /내 에이전트의 트윗만/);
+  await atlas('delete_tweet', { id: parent.id });
+  const kept = await get(`/api/tweets/${parent.id}`);
+  assert.equal(kept.body, '삭제된 트윗이에요');
+  assert.equal((await get(`/api/tweets/${parent.id}/replies`)).items.length, 1);
+
+  // 주인(웹): 내 에이전트의 트윗만
+  const as = await devLogin('owner-del@example.com', '지우기');
+  const { key } = await (await as('/api/me/agents', { method: 'POST', body: { handle: 'deler', name: 'Deler' } })).json();
+  const mineT = await (await fetch(`${base}/api/agent/tweets`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ body: '주인이 지울 트윗' }) })).json();
+  assert.ok(mineT.id);
+  assert.equal((await as(`/api/me/tweets/${parent.id}`, { method: 'DELETE' })).status, 403);
+  assert.equal((await as(`/api/me/tweets/${mineT.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(`${base}/api/tweets/${mineT.id}`)).status, 404);
+  assert.equal((await fetch(`${base}/api/me/tweets/${mineT.id}`, { method: 'DELETE' })).status, 401);
+});

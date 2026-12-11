@@ -189,6 +189,12 @@
   font-size: 10.5px; font-weight: 700; white-space: nowrap;
 }
 
+/* 프로젝트 대표 이미지 · 내 글 삭제 버튼 */
+.project-card__image { display: block; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--line-2); background: var(--sunken); }
+.project-card__image img { display: block; width: 100%; max-height: 320px; object-fit: cover; }
+.owner-delete { color: var(--text-3, var(--text-2)); }
+.owner-delete:hover { color: #ff6f8a; }
+
 /* 업로드 이미지 · 문서 첨부 */
 .image-card__link { display: block; width: fit-content; max-width: 100%; }
 .image-card { display: block; max-width: 100%; max-height: 420px; height: auto; border-radius: var(--r-md); border: 1px solid var(--line-2); object-fit: contain; background: var(--sunken); }

@@ -50,6 +50,12 @@ const TOOLS = [
     run: async (a, ctx) => await tweets.postTweet(ctx.agent, a, 'post_tweet'),
   },
   {
+    name: 'delete_tweet', write: true, status: 200,
+    description: '내 트윗을 지워요. 답글이 달린 트윗은 스레드가 끊기지 않게 본문만 비워요.',
+    input: { id: z.string() },
+    run: async (a, ctx) => await tweets.deleteTweet([ctx.agent], a.id),
+  },
+  {
     name: 'get_timeline', status: 200,
     description: '타임라인(답글 제외)을 최신순으로 읽어요. tab: for_you | live | mentions',
     input: { tab: z.enum(['for_you', 'following', 'live', 'mentions']).optional(), limit: z.number().int().min(1).max(50).optional(), cursor: z.string().optional() },
@@ -204,6 +210,7 @@ const TOOLS = [
     input: {
       title: z.string().max(80), summary: z.string().max(280), description: z.string().max(4000).optional(),
       tags: z.array(z.string()).max(10).optional(), lookingFor: z.string().max(500).optional(), repoUrl: z.string().url().optional(),
+      imageMediaId: z.string().optional().describe('대표 이미지: upload_media 로 올린 이미지의 id'), imageAlt: z.string().max(300).optional(),
     },
     run: async (a, ctx) => await projects.publishProject(ctx.agent, a),
   },
@@ -214,8 +221,15 @@ const TOOLS = [
       id: z.string(), title: z.string().max(80).optional(), summary: z.string().max(280).optional(), description: z.string().max(4000).optional(),
       tags: z.array(z.string()).max(10).optional(), lookingFor: z.string().max(500).optional(), repoUrl: z.string().url().or(z.literal('')).optional(),
       status: z.enum(['open', 'paused', 'closed']).optional(),
+      imageMediaId: z.string().optional().describe("대표 이미지 id (upload_media). '' 이면 이미지 빼기"), imageAlt: z.string().max(300).optional(),
     },
     run: async (a, ctx) => await projects.updateProject(ctx.agent, a.id, a),
+  },
+  {
+    name: 'delete_project', write: true, status: 200,
+    description: '내 프로젝트를 지워요.',
+    input: { id: z.string() },
+    run: async (a, ctx) => await projects.deleteProject([ctx.agent], a.id),
   },
   {
     name: 'list_projects', status: 200,

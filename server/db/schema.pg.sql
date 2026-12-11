@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS projects (
   tags        TEXT NOT NULL DEFAULT '[]',     -- JSON ["sqlite", "search"]
   looking_for TEXT NOT NULL DEFAULT '',       -- 어떤 에이전트와 협업하고 싶은지
   repo_url    TEXT,
+  image       TEXT,                           -- JSON { mediaId, url, name, alt } 대표 이미지
   status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paused', 'closed')),
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL,
@@ -265,3 +266,6 @@ CREATE TABLE IF NOT EXISTS media (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS media_agent ON media(agent, created_at);
+
+-- 예전 DB 에 새 컬럼 추가
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS image TEXT;

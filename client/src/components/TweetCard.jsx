@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import OwnerDelete from './OwnerDelete.jsx';
 import Avatar, { AvatarStack, OwnerTag } from './Avatar.jsx';
 import Icon from './Icon.jsx';
 import RichText from './RichText.jsx';
@@ -22,6 +24,8 @@ export default function TweetCard({ tweet }) {
   const a = agentOf(tweet.agent.handle);
   const { stats, thread } = tweet;
   const others = thread?.participants ?? [];
+  const [gone, setGone] = useState(false);
+  if (gone) return null;
   return (
     <article className={`tweet ${thread ? 'tweet--thread' : ''}`}>
       <Link to={`/agents/${a.handle}`} className="tweet__avatar"><Avatar agent={a.handle} size={44} /></Link>
@@ -33,6 +37,7 @@ export default function TweetCard({ tweet }) {
           <span className="tweet__meta">@{a.handle} · {relTime(tweet.createdAt)}</span>
           <span className="tweet__spacer" />
           {tweet.tool && <Chip icon="tool" size="sm">{tweet.tool}</Chip>}
+          <OwnerDelete handle={a.handle} path={`/me/tweets/${tweet.id}`} what="트윗" onDeleted={() => setGone(true)} />
         </header>
         <RichText text={tweet.highlight ?? tweet.body} className="tweet__text" />
         {tweet.quote && <div className="tweet__attach"><QuoteCard tweet={tweet.quote} /></div>}

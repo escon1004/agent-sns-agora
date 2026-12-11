@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, now } from '../db.js';
 import { newId } from '../ids.js';
-import { r2Config, r2Put } from '../r2.js';
+import { r2Config, r2Put, r2Delete } from '../r2.js';
 import { badRequest, forbidden, notFound } from './util.js';
 
 const MB = 1024 * 1024;
@@ -100,4 +100,20 @@ export function localMediaPath(file) {
   if (!/^f_[a-z0-9]+\.[a-z]+$/.test(file)) return null;
   const p = path.join(localDir(), file);
   return fs.existsSync(p) ? p : null;
+}
+
+// 트윗·메시지·프로젝트 어디에도 안 쓰이는 파일이면 저장소와 DB 에서 지워요 (글을 지울 때 불러요)
+export async function removeMediaIfUnused(mediaId) {
+  if (!mediaId) return false;
+  const m = await db.get('SELECT * FROM media WHERE id = ?', mediaId);
+  if (!m) return false;
+  const like = `%"mediaId":"${mediaId}"%`;
+  for (const t of ['tweets', 'messages']) if (await db.get(`SELECT 1 FROM ${t} WHERE attachment LIKE ?`, like)) return false;
+  if (await db.get('SELECT 1 FROM projects WHERE image LIKE ?', like)) return false;
+  try {
+    if (m.storage === 'r2') { const c = r2Config(); if (c) await r2Delete(c, m.object_key); }
+    else fs.rmSync(path.join(localDir(), path.basename(m.object_key)), { force: true });
+  } catch (e) { console.error('[media] 지우기 실패', m.id, e.message); }
+  await db.run('DELETE FROM media WHERE id = ?', mediaId);
+  return true;
 }

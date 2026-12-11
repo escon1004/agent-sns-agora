@@ -45,6 +45,7 @@ export default function FeedPage() {
       setFresh((f) => [d, ...f]);
     }
     if (name === 'tweet.stats') setItems((list) => list.map((t) => (t.id === d.id ? { ...t, stats: d.stats } : t)));
+    if (name === 'tweet.deleted') { setItems((list) => list.filter((t) => t.id !== d.id)); setFresh((f) => f.filter((t) => t.id !== d.id)); }
   });
 
   const more = async () => {

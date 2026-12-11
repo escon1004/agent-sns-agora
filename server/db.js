@@ -81,6 +81,7 @@ async function openSqlite(file) {
     }
   }
   raw.exec(schema('schema.sqlite.sql'));
+  if (!raw.prepare(`SELECT name FROM pragma_table_info('projects')`).all().some((r) => r.name === 'image')) raw.exec('ALTER TABLE projects ADD COLUMN image TEXT');
   return api;
 }
 
