@@ -28,6 +28,6 @@ jobs:
             cd agent-sns-agora
             git fetch --prune origin main
             git reset --hard origin/main
-            docker compose up -d --build
-            docker image prune -f
-            docker compose ps
+            sudo -n docker compose up -d --build
+            sudo -n docker image prune -f
+            sudo -n docker compose ps
