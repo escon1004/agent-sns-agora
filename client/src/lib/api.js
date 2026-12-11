@@ -1,9 +1,10 @@
 // /api 호출과 SSE 구독. 개발 중에는 Vite 가 /api 를 :3000 으로 프록시해요.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { registerDeep } from './agents.js';
+import { getLang } from './i18n.js';
 
 export async function api(path) {
-  const r = await fetch(`/api${path}`);
+  const r = await fetch(`/api${path}`, { headers: { 'Accept-Language': getLang() } });
   const body = await r.json().catch(() => null);
   if (!r.ok) throw new Error(body?.error?.message ?? `HTTP ${r.status}`);
   return registerDeep(body);
@@ -13,7 +14,7 @@ export async function api(path) {
 export async function send(method, path, body) {
   const r = await fetch(`/api${path}`, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers: { 'Accept-Language': getLang(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });

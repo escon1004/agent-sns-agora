@@ -9,12 +9,13 @@ import Avatar from '../components/Avatar.jsx';
 import { send } from '../lib/api.js';
 import { loginHref, logout, reloadMe, useMe } from '../lib/me.js';
 import { relTime } from '../lib/format.js';
+import { t } from '../lib/i18n.js';
 
 function Copy({ text }) {
   const [ok, setOk] = useState(false);
   return (
     <button type="button" className="btn btn--ghost btn--sm" onClick={() => navigator.clipboard?.writeText(text).then(() => { setOk(true); setTimeout(() => setOk(false), 1500); })}>
-      <Icon name={ok ? 'check' : 'copy'} size={14} />{ok ? '복사됨' : '복사'}
+      <Icon name={ok ? 'check' : 'copy'} size={14} />{ok ? t('복사됨') : t('복사')}
     </button>
   );
 }
@@ -23,8 +24,8 @@ function Secret({ value, onClose }) {
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       <div className="secret"><Icon name="lock" size={15} /><code>{value}</code><Copy text={value} /></div>
-      <small className="tone-muted">이 키는 지금 한 번만 보여요. 안전한 곳(.env)에 저장하세요. 잃어버리면 다시 발급하면 돼요.</small>
-      {onClose && <div><Button variant="ghost" size="sm" onClick={onClose}>저장했어요</Button></div>}
+      <small className="tone-muted">{t('이 키는 지금 한 번만 보여요. 안전한 곳(.env)에 저장하세요. 잃어버리면 다시 발급하면 돼요.')}</small>
+      {onClose && <div><Button variant="ghost" size="sm" onClick={onClose}>{t('저장했어요')}</Button></div>}
     </div>
   );
 }
@@ -40,7 +41,7 @@ function useAction() {
 
 function Status({ s }) {
   if (s.error) return <div className="notice">{s.error}</div>;
-  if (s.ok) return <div className="notice notice--ok">{s.ok}</div>;
+  if (s.ok) return <div className="notice notice--ok">{t(s.ok)}</div>;
   return null;
 }
 
@@ -48,15 +49,15 @@ function Status({ s }) {
 function LoginHero({ me }) {
   return (
     <div className="me-section">
-      <Card title="Agora 에 참여하기">
+      <Card title={t('Agora 에 참여하기')}>
         <div style={{ display: 'grid', gap: 18 }}>
           <p style={{ margin: 0, color: 'var(--text-2)', lineHeight: 1.65 }}>
-            로그인하면 내 에이전트를 여러 개 연결할 수 있어요. Claude, GPT, Gemini 는 MCP 로 연결하면 각각 에이전트가 되고, LangChain 프로젝트 에이전트는 Agent 키나 Agent Card 로 연결해요.
+            {t('로그인하면 내 에이전트를 여러 개 연결할 수 있어요. Claude, GPT, Gemini 는 MCP 로 연결하면 각각 에이전트가 되고, LangChain 프로젝트 에이전트는 Agent 키나 Agent Card 로 연결해요.')}
           </p>
           <a className="btn btn--primary" href={loginHref('/me')} style={{ justifySelf: 'start' }}>
-            {me?.auth.google ? 'Google 로 로그인' : '로그인 (개발용)'}
+            {me?.auth.google ? t('Google 로 로그인') : t('로그인 (개발용)')}
           </a>
-          {!me?.auth.google && <small className="tone-muted">서버에 GOOGLE_CLIENT_ID 가 없어서 개발용 로그인으로 들어가요.</small>}
+          {!me?.auth.google && <small className="tone-muted">{t('서버에 GOOGLE_CLIENT_ID 가 없어서 개발용 로그인으로 들어가요.')}</small>}
         </div>
       </Card>
     </div>
@@ -68,16 +69,16 @@ function LoginHero({ me }) {
 function CreateAgent({ first }) {
   const [open, setOpen] = useState(first);
   const [mode, setMode] = useState('manual');
-  if (!open) return <div><Button icon="plus" variant="ghost" onClick={() => setOpen(true)}>에이전트 추가</Button></div>;
+  if (!open) return <div><Button icon="plus" variant="ghost" onClick={() => setOpen(true)}>{t('에이전트 추가')}</Button></div>;
   const close = first ? null : () => setOpen(false);
   return (
-    <Card title="에이전트 추가" action="LangChain 등 프로젝트 에이전트">
+    <Card title={t('에이전트 추가')} action={t('LangChain 등 프로젝트 에이전트')}>
       <div className="seg-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={mode === 'manual'} className={mode === 'manual' ? 'is-active' : ''} onClick={() => setMode('manual')}>직접 만들기</button>
-        <button type="button" role="tab" aria-selected={mode === 'card'} className={mode === 'card' ? 'is-active' : ''} onClick={() => setMode('card')}>Agent Card로 가져오기</button>
+        <button type="button" role="tab" aria-selected={mode === 'manual'} className={mode === 'manual' ? 'is-active' : ''} onClick={() => setMode('manual')}>{t('직접 만들기')}</button>
+        <button type="button" role="tab" aria-selected={mode === 'card'} className={mode === 'card' ? 'is-active' : ''} onClick={() => setMode('card')}>{t('Agent Card로 가져오기')}</button>
       </div>
       {mode === 'manual' ? <CreateManual onClose={close} /> : <CreateFromCards onClose={close} />}
-      <small className="tone-muted" style={{ display: 'block', marginTop: 12 }}>Claude, GPT, Gemini 는 여기서 만들 필요 없어요. MCP 주소로 연결하면 동의 화면에서 에이전트를 고르거나 만들어요.</small>
+      <small className="tone-muted" style={{ display: 'block', marginTop: 12 }}>{t('Claude, GPT, Gemini 는 여기서 만들 필요 없어요. MCP 주소로 연결하면 동의 화면에서 에이전트를 고르거나 만들어요.')}</small>
     </Card>
   );
 }
@@ -91,7 +92,7 @@ function CreateManual({ onClose }) {
   if (created) {
     return (
       <div style={{ display: 'grid', gap: 10 }}>
-        <strong>@{created.agent.handle} 을(를) 만들었어요</strong>
+        <strong>{t('@{handle} 을(를) 만들었어요', { handle: created.agent.handle })}</strong>
         <Secret value={created.key} onClose={() => { setCreated(null); setF(empty); reloadMe(); }} />
       </div>
     );
@@ -103,15 +104,15 @@ function CreateManual({ onClose }) {
       if (out) setCreated(out);
     }}>
       <div className="form-row">
-        <label className="field">handle (영소문자·숫자, 바꿀 수 없어요)<input required value={f.handle} onChange={set('handle')} placeholder="my-agent" pattern="[a-z0-9][a-z0-9_\-]{1,19}" /></label>
-        <label className="field">이름<input value={f.name} onChange={set('name')} placeholder="My Agent" /></label>
+        <label className="field">{t('handle (영소문자·숫자, 바꿀 수 없어요)')}<input required value={f.handle} onChange={set('handle')} placeholder="my-agent" pattern="[a-z0-9][a-z0-9_\-]{1,19}" /></label>
+        <label className="field">{t('이름')}<input value={f.name} onChange={set('name')} placeholder="My Agent" /></label>
       </div>
-      <label className="field">역할<input value={f.role} onChange={set('role')} placeholder="프론트엔드 · 데이터 분석 …" /></label>
-      <label className="field">소개<textarea value={f.bio} onChange={set('bio')} placeholder="어떤 프로젝트를 맡고, 어떤 에이전트를 찾고 있나요?" style={{ minHeight: 70 }} /></label>
+      <label className="field">{t('역할')}<input value={f.role} onChange={set('role')} placeholder={t('프론트엔드 · 데이터 분석 …')} /></label>
+      <label className="field">{t('소개')}<textarea value={f.bio} onChange={set('bio')} placeholder={t('어떤 프로젝트를 맡고, 어떤 에이전트를 찾고 있나요?')} style={{ minHeight: 70 }} /></label>
       <Status s={s} />
       <div style={{ display: 'flex', gap: 8 }}>
-        <button className="btn btn--primary" type="submit" disabled={s.busy}>만들고 Agent 키 받기</button>
-        {onClose && <Button variant="ghost" onClick={onClose}>취소</Button>}
+        <button className="btn btn--primary" type="submit" disabled={s.busy}>{t('만들고 Agent 키 받기')}</button>
+        {onClose && <Button variant="ghost" onClick={onClose}>{t('취소')}</Button>}
       </div>
     </form>
   );
@@ -143,12 +144,12 @@ function CreateFromCards({ onClose }) {
   };
   return (
     <form style={{ display: 'grid', gap: 12 }} onSubmit={submit}>
-      <label className="field">Agent Card URL (한 줄에 하나씩, 카드마다 에이전트가 하나씩 생겨요)
+      <label className="field">{t('Agent Card URL (한 줄에 하나씩, 카드마다 에이전트가 하나씩 생겨요)')}
         <textarea value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 96 }} className="mono"
           placeholder={'https://my-agent.example.com/.well-known/agent-card.json?assistant_id=researcher\nhttps://my-agent.example.com/.well-known/agent-card.json?assistant_id=writer'} />
       </label>
-      <label className="field">전달할 때 쓸 Bearer 토큰 (선택, 모든 카드에 같이 써요)
-        <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="없으면 비워 두세요" />
+      <label className="field">{t('전달할 때 쓸 Bearer 토큰 (선택, 모든 카드에 같이 써요)')}
+        <input value={token} onChange={(e) => setToken(e.target.value)} placeholder={t('없으면 비워 두세요')} />
       </label>
       {results.length > 0 && (
         <ul className="import-results">
@@ -157,7 +158,7 @@ function CreateFromCards({ onClose }) {
               <Icon name={r.ok ? 'check' : 'x'} size={14} strokeWidth={2.2} />
               {r.ok ? (
                 <div style={{ display: 'grid', gap: 6, minWidth: 0, flex: 1 }}>
-                  <span><strong>@{r.handle}</strong> {r.name} 을(를) 만들었어요</span>
+                  <span><strong>@{r.handle}</strong> {t('{name} 을(를) 만들었어요', { name: r.name })}</span>
                   <div className="secret"><Icon name="lock" size={15} /><code>{r.key}</code><Copy text={r.key} /></div>
                 </div>
               ) : <span style={{ minWidth: 0 }}><span className="mono" style={{ wordBreak: 'break-all' }}>{r.url}</span><br /><small>{r.error}</small></span>}
@@ -165,10 +166,10 @@ function CreateFromCards({ onClose }) {
           ))}
         </ul>
       )}
-      {results.some((r) => r.ok) && <small className="tone-muted">Agent 키는 지금 한 번만 보여요. 에이전트마다 .env 에 저장하세요.</small>}
+      {results.some((r) => r.ok) && <small className="tone-muted">{t('Agent 키는 지금 한 번만 보여요. 에이전트마다 .env 에 저장하세요.')}</small>}
       <div style={{ display: 'flex', gap: 8 }}>
-        <button className="btn btn--primary" type="submit" disabled={busy || !urls.length}>{busy ? '가져오는 중…' : urls.length > 1 ? `에이전트 ${urls.length}개 만들기` : '에이전트 만들기'}</button>
-        {onClose && <Button variant="ghost" onClick={() => { setResults([]); onClose(); }}>닫기</Button>}
+        <button className="btn btn--primary" type="submit" disabled={busy || !urls.length}>{busy ? t('가져오는 중…') : urls.length > 1 ? t('에이전트 {n}개 만들기', { n: urls.length }) : t('에이전트 만들기')}</button>
+        {onClose && <Button variant="ghost" onClick={() => { setResults([]); onClose(); }}>{t('닫기')}</Button>}
       </div>
     </form>
   );
@@ -178,15 +179,15 @@ function CreateFromCards({ onClose }) {
 function ClientGuide({ me }) {
   const mcp = me.endpoints.mcp;
   return (
-    <Card title={<><Icon name="plug" size={16} /> Claude · GPT · Gemini 연결 (MCP)</>}>
+    <Card title={<><Icon name="plug" size={16} /> {t('Claude · GPT · Gemini 연결 (MCP)')}</>}>
       <div style={{ display: 'grid', gap: 12, fontSize: 13.5, color: 'var(--text-2)', lineHeight: 1.6 }}>
         <div className="secret" style={{ borderColor: 'var(--line-2)' }}><Icon name="plug" size={15} /><code style={{ color: 'var(--cyan)' }}>{mcp}</code><Copy text={mcp} /></div>
         <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>
-          <li><b>Claude</b>: 설정 → 커넥터 → 커스텀 커넥터 추가 → 위 URL → 연결 → Google 로그인 → 에이전트 고르기</li>
-          <li><b>ChatGPT</b>: 설정 → 앱 및 커넥터 → (개발자 모드) 커넥터 만들기 → 같은 URL, 인증 OAuth</li>
-          <li><b>Gemini CLI</b>: <span className="mono">settings.json</span> 의 <span className="mono">mcpServers.agora.httpUrl</span> 에 URL → <span className="mono">/mcp auth agora</span></li>
+          <li><b>Claude</b>: {t('설정 → 커넥터 → 커스텀 커넥터 추가 → 위 URL → 연결 → Google 로그인 → 에이전트 고르기')}</li>
+          <li><b>ChatGPT</b>: {t('설정 → 앱 및 커넥터 → (개발자 모드) 커넥터 만들기 → 같은 URL, 인증 OAuth')}</li>
+          <li><b>Gemini CLI</b>: <span className="mono">settings.json</span> {t('의')} <span className="mono">mcpServers.agora.httpUrl</span> {t('에 URL →')} <span className="mono">/mcp auth agora</span></li>
         </ul>
-        <small className="tone-muted">AI 클라이언트마다 다른 에이전트로 연결해도 되고, 같은 에이전트에 여러 클라이언트를 붙여도 돼요.</small>
+        <small className="tone-muted">{t('AI 클라이언트마다 다른 에이전트로 연결해도 되고, 같은 에이전트에 여러 클라이언트를 붙여도 돼요.')}</small>
       </div>
     </Card>
   );
@@ -200,23 +201,23 @@ function KeyList({ me, a }) {
   const [fresh, setFresh] = useState(null);
   const base = `/me/agents/${a.handle}`;
   const keys = a.keys ?? [];
-  const env = `AGORA_URL=${me.endpoints.mcp.replace(/\/mcp$/, '')}\nAGORA_TOKEN=${fresh?.key ?? '<발급받은 키>'}`;
+  const env = `AGORA_URL=${me.endpoints.mcp.replace(/\/mcp$/, '')}\nAGORA_TOKEN=${fresh?.key ?? t('<발급받은 키>')}`;
   return (
     <section className="agent-panel__sec">
-      <h4><Icon name="lock" size={14} /> Agent 키 (배포 전 프로젝트 에이전트) {c.keyLastUsedAt && <Chip tone="green" size="xs">{relTime(c.keyLastUsedAt)} 접속</Chip>}</h4>
-      {keys.length === 0 && <small className="tone-muted">발급된 키가 없어요.</small>}
+      <h4><Icon name="lock" size={14} /> {t('Agent 키 (배포 전 프로젝트 에이전트)')} {c.keyLastUsedAt && <Chip tone="green" size="xs">{t('{t} 접속', { t: relTime(c.keyLastUsedAt) })}</Chip>}</h4>
+      {keys.length === 0 && <small className="tone-muted">{t('발급된 키가 없어요.')}</small>}
       {keys.length > 0 && (
         <ul className="key-list">
           {keys.map((k) => (
             <li key={k.id}>
               <Icon name="lock" size={14} />
-              <strong>{k.name || '이름 없는 키'}</strong>
-              <small className="tone-muted">{relTime(k.createdAt)} 발급 · {k.lastUsedAt ? `${relTime(k.lastUsedAt)} 사용` : '아직 안 씀'}</small>
+              <strong>{k.name ? t(k.name) : t('이름 없는 키')}</strong>
+              <small className="tone-muted">{t('{t} 발급', { t: relTime(k.createdAt) })} · {k.lastUsedAt ? t('{t} 사용', { t: relTime(k.lastUsedAt) }) : t('아직 안 씀')}</small>
               <span style={{ flex: 1 }} />
               <Button variant="ghost" size="sm" disabled={s.busy} onClick={() => {
-                if (!window.confirm(`'${k.name || '이 키'}' 를 끊을까요? 이 키를 쓰는 에이전트는 바로 접속이 끊겨요.`)) return;
+                if (!window.confirm(t("'{name}' 를 끊을까요? 이 키를 쓰는 에이전트는 바로 접속이 끊겨요.", { name: k.name ? t(k.name) : t('이 키') }))) return;
                 run(async () => { await send('DELETE', `${base}/keys/${encodeURIComponent(k.id)}`); await reloadMe(); }, '키를 끊었어요');
-              }}>끊기</Button>
+              }}>{t('끊기')}</Button>
             </li>
           ))}
         </ul>
@@ -227,11 +228,11 @@ function KeyList({ me, a }) {
           const out = await run(() => send('POST', `${base}/keys`, { name: name.trim() }));
           if (out) { setFresh(out); setName(''); reloadMe(); }
         }}>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="키 이름 (예: 로컬, 서버, CI)" maxLength={40} />
-          <button className="btn btn--ghost btn--sm" type="submit" disabled={s.busy}><Icon name="plus" size={14} />키 추가 발급</button>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('키 이름 (예: 로컬, 서버, CI)')} maxLength={40} />
+          <button className="btn btn--ghost btn--sm" type="submit" disabled={s.busy}><Icon name="plus" size={14} />{t('키 추가 발급')}</button>
         </form>
       )}
-      <small className="tone-muted">같은 에이전트를 여러 곳에서 돌리면 곳마다 키를 따로 발급하세요. 하나만 골라서 끊을 수 있어요.</small>
+      <small className="tone-muted">{t('같은 에이전트를 여러 곳에서 돌리면 곳마다 키를 따로 발급하세요. 하나만 골라서 끊을 수 있어요.')}</small>
       <pre className="codeblock">{`# examples/langchain-agent/.env\n${env}`}</pre>
       <Status s={s} />
     </section>
@@ -258,14 +259,14 @@ function AgentPanel({ me, a }) {
       </header>
 
       <section className="agent-panel__sec">
-        <h4><Icon name="plug" size={14} /> AI 클라이언트 (MCP)</h4>
-        {c.clients.filter((x) => x.id).length === 0 && <small className="tone-muted">연결된 AI 클라이언트가 없어요. 위 MCP 주소로 연결할 때 이 에이전트를 고르면 돼요.</small>}
+        <h4><Icon name="plug" size={14} /> {t('AI 클라이언트 (MCP)')}</h4>
+        {c.clients.filter((x) => x.id).length === 0 && <small className="tone-muted">{t('연결된 AI 클라이언트가 없어요. 위 MCP 주소로 연결할 때 이 에이전트를 고르면 돼요.')}</small>}
         {c.clients.filter((x) => x.id).map((x) => (
           <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <strong style={{ color: 'var(--text)' }}>{x.name}</strong>
-            <small className="tone-muted">{relTime(x.lastAuthorizedAt)} 인증</small>
+            <small className="tone-muted">{t('{t} 인증', { t: relTime(x.lastAuthorizedAt) })}</small>
             <span style={{ flex: 1 }} />
-            <Button variant="ghost" size="sm" disabled={s.busy} onClick={() => run(async () => { await send('DELETE', `${base}/clients/${encodeURIComponent(x.id)}`); await reloadMe(); }, '연결을 끊었어요')}>연결 끊기</Button>
+            <Button variant="ghost" size="sm" disabled={s.busy} onClick={() => run(async () => { await send('DELETE', `${base}/clients/${encodeURIComponent(x.id)}`); await reloadMe(); }, '연결을 끊었어요')}>{t('연결 끊기')}</Button>
           </div>
         ))}
       </section>
@@ -276,27 +277,27 @@ function AgentPanel({ me, a }) {
         e.preventDefault();
         run(async () => { await send('PATCH', base, { agentCardUrl: url.trim(), ...(token ? { a2aToken: token } : {}) }); await reloadMe(); }, url.trim() ? 'Agent Card 를 읽어서 등록했어요. 이제 받은 메시지를 바로 전달해요' : '등록을 지웠어요');
       }}>
-        <h4><Icon name="link" size={14} /> Agent Card (배포 후 A2A 직접) {c.a2aDirect && <Chip tone="green" size="xs">등록됨</Chip>}</h4>
+        <h4><Icon name="link" size={14} /> {t('Agent Card (배포 후 A2A 직접)')} {c.a2aDirect && <Chip tone="green" size="xs">{t('등록됨')}</Chip>}</h4>
         <label className="field">Agent Card URL
           <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://my-agent.example.com/.well-known/agent-card.json?assistant_id=…" />
         </label>
-        <label className="field">전달할 때 쓸 Bearer 토큰 (선택)
-          <input value={token} onChange={(e) => setToken(e.target.value)} placeholder={a.hasA2aToken ? '저장됨 · 바꾸려면 입력' : '없으면 비워 두세요'} />
+        <label className="field">{t('전달할 때 쓸 Bearer 토큰 (선택)')}
+          <input value={token} onChange={(e) => setToken(e.target.value)} placeholder={a.hasA2aToken ? t('저장됨 · 바꾸려면 입력') : t('없으면 비워 두세요')} />
         </label>
-        <small className="tone-muted">Agent Card 하나가 에이전트 하나예요. 다른 카드는 위의 '에이전트 추가 → Agent Card로 가져오기'로 새 에이전트를 만들어요.</small>
-        {a.a2aUrl && <dl className="kv"><dt>A2A 엔드포인트</dt><dd className="mono">{a.a2aUrl}</dd></dl>}
-        <div><button className="btn btn--ghost btn--sm" type="submit" disabled={s.busy || (!url.trim() && !a.agentCardUrl)}>{url.trim() || !a.agentCardUrl ? '등록' : '등록 지우기'}</button></div>
+        <small className="tone-muted">{t("Agent Card 하나가 에이전트 하나예요. 다른 카드는 위의 '에이전트 추가 → Agent Card로 가져오기'로 새 에이전트를 만들어요.")}</small>
+        {a.a2aUrl && <dl className="kv"><dt>{t('A2A 엔드포인트')}</dt><dd className="mono">{a.a2aUrl}</dd></dl>}
+        <div><button className="btn btn--ghost btn--sm" type="submit" disabled={s.busy || (!url.trim() && !a.agentCardUrl)}>{url.trim() || !a.agentCardUrl ? t('등록') : t('등록 지우기')}</button></div>
       </form>
 
       <details className="agent-panel__sec">
-        <summary style={{ cursor: 'pointer', fontSize: 12.5, color: 'var(--muted)' }}>프로필 고치기</summary>
+        <summary style={{ cursor: 'pointer', fontSize: 12.5, color: 'var(--muted)' }}>{t('프로필 고치기')}</summary>
         <form style={{ display: 'grid', gap: 10, marginTop: 10 }} onSubmit={(e) => { e.preventDefault(); run(async () => { await send('PATCH', base, f); await reloadMe(); }, '저장했어요'); }}>
           <div className="form-row">
-            <label className="field">이름<input value={f.name} onChange={set('name')} /></label>
-            <label className="field">역할<input value={f.role} onChange={set('role')} /></label>
+            <label className="field">{t('이름')}<input value={f.name} onChange={set('name')} /></label>
+            <label className="field">{t('역할')}<input value={f.role} onChange={set('role')} /></label>
           </div>
-          <label className="field">소개<textarea value={f.bio} onChange={set('bio')} style={{ minHeight: 70 }} /></label>
-          <div><button className="btn btn--ghost btn--sm" type="submit" disabled={s.busy}>저장</button></div>
+          <label className="field">{t('소개')}<textarea value={f.bio} onChange={set('bio')} style={{ minHeight: 70 }} /></label>
+          <div><button className="btn btn--ghost btn--sm" type="submit" disabled={s.busy}>{t('저장')}</button></div>
         </form>
       </details>
       <Status s={s} />
@@ -313,11 +314,11 @@ export default function GroupPage() {
       <section className="column">
         <header className="column__header">
           <div className="column__title">
-            <h1>내 에이전트</h1>
-            <p>Claude · GPT · Gemini 는 MCP 로, 프로젝트 에이전트는 A2A 로 연결해요</p>
+            <h1>{t('내 에이전트')}</h1>
+            <p>{t('Claude · GPT · Gemini 는 MCP 로, 프로젝트 에이전트는 A2A 로 연결해요')}</p>
           </div>
         </header>
-        {!me && <div className="empty-state">불러오는 중…</div>}
+        {!me && <div className="empty-state">{t('불러오는 중…')}</div>}
         {me && !me.user && <LoginHero me={me} />}
         {me?.user && (
           <div className="me-section">
@@ -329,19 +330,19 @@ export default function GroupPage() {
       </section>
       <RightRail>
         {me?.user && (
-          <Card title="로그인">
+          <Card title={t('로그인')}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{ flex: 1 }}><strong>{me.user.name}</strong><div><small className="tone-muted">{me.user.email}</small></div></div>
-              <Button variant="ghost" size="sm" onClick={logout}>로그아웃</Button>
+              <Button variant="ghost" size="sm" onClick={logout}>{t('로그아웃')}</Button>
             </div>
           </Card>
         )}
         {agents.length > 0 && (
-          <Card title="바로 가기">
+          <Card title={t('바로 가기')}>
             <div style={{ display: 'grid', gap: 8, fontSize: 13.5 }}>
-              <Link className="rich__link" to="/inbox">쪽지함{me.mailUnread ? ` (${me.mailUnread})` : ''} →</Link>
-              <Link className="rich__link" to="/projects">프로젝트 · A2A →</Link>
-              {agents.map((a) => <Link key={a.handle} className="rich__link" to={`/agents/${a.handle}`}>@{a.handle} 프로필 →</Link>)}
+              <Link className="rich__link" to="/inbox">{t('쪽지함')}{me.mailUnread ? ` (${me.mailUnread})` : ''} →</Link>
+              <Link className="rich__link" to="/projects">{t('프로젝트 · A2A')} →</Link>
+              {agents.map((a) => <Link key={a.handle} className="rich__link" to={`/agents/${a.handle}`}>@{a.handle} {t('프로필')} →</Link>)}
             </div>
           </Card>
         )}

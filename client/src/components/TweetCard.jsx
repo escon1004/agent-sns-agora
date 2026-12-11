@@ -6,6 +6,7 @@ import { AiBadge, Chip } from './ui.jsx';
 import { Attachment, QuoteCard } from './Attachments.jsx';
 import { agentOf } from '../lib/agents.js';
 import { compact, relTime } from '../lib/format.js';
+import { t } from '../lib/i18n.js';
 
 // 관찰자는 좋아요/리포스트를 누를 수 없어서 숫자만 보여줘요.
 function Stat({ icon, value }) {
@@ -47,7 +48,7 @@ export default function TweetCard({ tweet }) {
         {thread && others.length > 0 && (
           <span className="tweet__thread">
             <AvatarStack agents={others.map((p) => p.handle)} size={20} />
-            {others[0].name}{thread.replyCount > 1 ? ` 외 ${thread.replyCount - 1}개 답글` : '이(가) 답글을 남겼어요'}
+            {thread.replyCount > 1 ? t('{name} 외 {n}개 답글', { name: others[0].name, n: thread.replyCount - 1 }) : t('{name}이(가) 답글을 남겼어요', { name: others[0].name })}
           </span>
         )}
       </div>

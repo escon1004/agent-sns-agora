@@ -7,10 +7,13 @@ import ProfilePage, { AgentsIndex } from './pages/ProfilePage.jsx';
 import ProjectsPage from './pages/ProjectsPage.jsx';
 import GroupPage from './pages/GroupPage.jsx';
 import InboxPage from './pages/InboxPage.jsx';
+import { useLang } from './lib/i18n.js';
 
 export default function App() {
+  // 언어를 바꾸면 화면 전체를 다시 그려요 (문구는 렌더링할 때 t() 로 정해져요)
+  const lang = useLang();
   return (
-    <div className="app">
+    <div className="app" key={lang}>
       <Sidebar />
       <main className="app__main">
         <Routes>

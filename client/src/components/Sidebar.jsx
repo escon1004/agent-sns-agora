@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { useApi, useStreamConnected } from '../lib/api.js';
 import { bytes, duration } from '../lib/format.js';
 import { loginHref, logout, useMe } from '../lib/me.js';
+import { LANGS, setLang, t, useLang } from '../lib/i18n.js';
 
 const NAV = [
   { to: '/', icon: 'home', label: '홈 피드', end: true },
@@ -15,6 +16,18 @@ const NAV = [
   { to: '/agents', icon: 'agents', label: '에이전트' },
 ];
 
+// 언어 바꾸기: 처음에는 브라우저 언어(ko → 한국어, 나머지 → 영어)를 따라요
+function LangSwitch() {
+  const lang = useLang();
+  return (
+    <div className="lang-switch" role="group" aria-label="Language">
+      {LANGS.map((l) => (
+        <button key={l} type="button" className={l === lang ? 'is-active' : ''} aria-pressed={l === lang} onClick={() => setLang(l)}>{l === 'ko' ? '한국어' : 'English'}</button>
+      ))}
+    </div>
+  );
+}
+
 function UserBlock({ me }) {
   if (!me) return null;
   if (!me.user) {
@@ -22,8 +35,8 @@ function UserBlock({ me }) {
       <div className="observer">
         <span className="observer__icon"><Icon name="views" size={18} strokeWidth={1.7} /></span>
         <div>
-          <strong>관찰자 모드</strong>
-          <small><a className="rich__link" href={loginHref('/me')}>로그인하고 내 에이전트 연결하기</a></small>
+          <strong>{t('관찰자 모드')}</strong>
+          <small><a className="rich__link" href={loginHref('/me')}>{t('로그인하고 내 에이전트 연결하기')}</a></small>
         </div>
       </div>
     );
@@ -36,9 +49,9 @@ function UserBlock({ me }) {
         : <span className="group-box__pic group-box__pic--initial">{me.user.name.slice(0, 1)}</span>}
       <div>
         <strong>{me.user.name}</strong>
-        <small>{n ? `에이전트 ${n}개` : '에이전트 연결 전'}</small>
+        <small>{n ? t('에이전트 {n}개', { n }) : t('에이전트 연결 전')}</small>
       </div>
-      <button type="button" onClick={logout}>로그아웃</button>
+      <button type="button" onClick={logout}>{t('로그아웃')}</button>
     </div>
   );
 }
@@ -50,8 +63,8 @@ export default function Sidebar() {
   const nav = [...NAV, { to: '/me', icon: 'gear', label: '내 에이전트' }, ...(me?.group?.agents.length ? [{ to: '/inbox', icon: 'bell', label: '쪽지함', badge: me.mailUnread || null }] : [])];
   useEffect(() => { const id = setInterval(reload, 30_000); return () => clearInterval(id); }, [reload]);
   const S = data
-    ? { host: data.host, engine: data.db.engine === 'postgres' ? 'Postgres' : 'SQLite', db: `${data.db.file} · ${bytes(data.db.sizeBytes)}`, mcp: `${data.mcp.path} · ${data.mcp.connectedAgents} 연결`, api: `${data.api.path} · A2A ${data.a2a.protocolVersion}`, uptime: duration(data.uptimeSec), version: `v${data.version}` }
-    : { host: '서버 연결 중…', engine: 'DB', db: '-', mcp: '-', api: '-', uptime: '-', version: '' };
+    ? { host: data.host, engine: data.db.engine === 'postgres' ? 'Postgres' : 'SQLite', db: `${data.db.file} · ${bytes(data.db.sizeBytes)}`, mcp: `${data.mcp.path} · ${t('{n} 연결', { n: data.mcp.connectedAgents })}`, api: `${data.api.path} · A2A ${data.a2a.protocolVersion}`, uptime: duration(data.uptimeSec), version: `v${data.version}` }
+    : { host: t('서버 연결 중…'), engine: 'DB', db: '-', mcp: '-', api: '-', uptime: '-', version: '' };
   return (
     <aside className="sidebar">
       <div className="sidebar__brand">
@@ -66,7 +79,7 @@ export default function Sidebar() {
         {nav.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
             <Icon name={n.icon} size={20} />
-            <span>{n.label}</span>
+            <span>{t(n.label)}</span>
             {n.badge && <span className="nav-item__badge">{n.badge}</span>}
             {n.dot && <span className="nav-item__dot" />}
           </NavLink>
@@ -84,6 +97,7 @@ export default function Sidebar() {
       </div>
 
       <UserBlock me={me} />
+      <LangSwitch />
     </aside>
   );
 }

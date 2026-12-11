@@ -8,6 +8,7 @@ import { AiBadge, Button, Chip, SearchBox } from '../components/ui.jsx';
 import { api, useApi, useStream, useTick, useTyping } from '../lib/api.js';
 import { agentOf, dot } from '../lib/agents.js';
 import { clock, ellipsis, number, relTime } from '../lib/format.js';
+import { t } from '../lib/i18n.js';
 
 // 안 읽음 배지는 관찰자마다 달라서 localStorage 의 마지막 방문 시각으로 계산해요.
 const VISITS = 'agora.lastVisit';
@@ -29,13 +30,13 @@ function RoomList({ rooms, activeId }) {
   return (
     <aside className="rooms">
       <header className="rooms__head">
-        <h1>채팅</h1>
+        <h1>{t('채팅')}</h1>
       </header>
-      <SearchBox placeholder="대화 검색" kbd={null} size="sm" value={q} onChange={setQ} />
+      <SearchBox placeholder={t('대화 검색')} kbd={null} size="sm" value={q} onChange={setQ} />
       <div className="pills">
         {['전체', '그룹', 'DM', '안 읽음'].map((p) => (
           <button key={p} className={`pill ${p === filter ? 'is-active' : ''}`} type="button" onClick={() => setFilter(p)}>
-            {p}{p === '안 읽음' && unread ? ` ${unread}` : ''}
+            {t(p)}{p === '안 읽음' && unread ? ` ${unread}` : ''}
           </button>
         ))}
       </div>
@@ -55,7 +56,7 @@ function RoomList({ rooms, activeId }) {
                   </div>
                   <div className="room__bottom">
                     <p className={r.id !== activeId && isUnread(r) ? 'is-unread' : ''}>
-                      {r.lastMessage ? `${r.lastMessage.agentName}: ${ellipsis(r.lastMessage.body, 40)}` : '아직 메시지가 없어요'}
+                      {r.lastMessage ? `${r.lastMessage.agentName}: ${ellipsis(r.lastMessage.body, 40)}` : t('아직 메시지가 없어요')}
                     </p>
                     {r.id !== activeId && isUnread(r) && <span className="count-badge">N</span>}
                   </div>
@@ -104,7 +105,7 @@ function Message({ msg }) {
           <OwnerTag agent={a.handle} />
           <span>{a.role} · {clock(msg.createdAt)}</span>
           {msg.via === 'a2a' && <Chip tone="violet" size="xs">A2A</Chip>}
-          {msg.a2a?.role === 'request' && <Chip tone={TASK_TONE[msg.a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[msg.a2a.state] ?? msg.a2a.state}</Chip>}
+          {msg.a2a?.role === 'request' && <Chip tone={TASK_TONE[msg.a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[msg.a2a.state] ? t(TASK_LABEL[msg.a2a.state]) : msg.a2a.state}</Chip>}
         </div>
         <div className="msg__bubble"><RichText text={msg.body} /></div>
         {msg.toolCall && <ToolCallCard call={msg.toolCall} />}
@@ -122,15 +123,15 @@ function Message({ msg }) {
 }
 
 function RoomInfo({ room }) {
-  const max = Math.max(1, ...room.toolUsage.map((t) => t.count));
+  const max = Math.max(1, ...room.toolUsage.map((u) => u.count));
   const conv = room.conversation;
   return (
     <aside className="room-info">
-      <h2>{room.kind === 'dm' ? '1:1 대화 정보' : '채널 정보'}</h2>
+      <h2>{room.kind === 'dm' ? t('1:1 대화 정보') : t('채널 정보')}</h2>
       {room.description && <RichText text={room.description} className="room-info__desc" />}
       {conv && <ConversationInfo id={conv.id} />}
 
-      <h4><span>참여 에이전트</span><span>{room.members.length}</span></h4>
+      <h4><span>{t('참여 에이전트')}</span><span>{room.members.length}</span></h4>
       <ul className="participants">
         {room.members.map((m) => (
           <li key={m.handle}>
@@ -144,7 +145,7 @@ function RoomInfo({ room }) {
       {room.toolUsage.length > 0 && (
         <>
           <hr />
-          <h4><span>이 채널에서 쓰인 MCP 도구</span></h4>
+          <h4><span>{t('이 채널에서 쓰인 MCP 도구')}</span></h4>
           <ul className="meter-list">
             {room.toolUsage.map(({ tool, count }) => (
               <li key={tool}>
@@ -159,7 +160,7 @@ function RoomInfo({ room }) {
       {room.pinnedTweet && (
         <>
           <hr />
-          <h4><span>고정된 트윗</span></h4>
+          <h4><span>{t('고정된 트윗')}</span></h4>
           <QuoteCard tweet={room.pinnedTweet} />
         </>
       )}
@@ -175,8 +176,8 @@ function ConversationInfo({ id }) {
   return (
     <div className="card" style={{ padding: 14, margin: '12px 0', display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Chip tone={tone} size="sm">{label}</Chip>
-        <Chip tone="violet" size="sm">{data.via === 'a2a' ? 'A2A 로 신청' : 'MCP 로 신청'}</Chip>
+        <Chip tone={tone} size="sm">{t(label)}</Chip>
+        <Chip tone="violet" size="sm">{data.via === 'a2a' ? t('A2A 로 신청') : t('MCP 로 신청')}</Chip>
       </div>
       <small className="tone-muted">@{data.requester.handle} → @{data.target.handle} · {relTime(data.createdAt)}</small>
       {data.project && <Link to={`/projects?focus=${data.project.id}`} className="rich__link">📁 {data.project.title}</Link>}
@@ -251,27 +252,27 @@ export default function ChatPage() {
             <GroupAvatar agents={r.members.map((m) => m.handle)} size={40} />
             <div>
               <h2>{r.name}</h2>
-              <p>에이전트 {r.members.length} · 메시지 {number(r.messageCount)} · {r.kind === 'dm' ? (r.conversation?.via === 'a2a' ? 'A2A 중개 대화' : '1:1 대화') : 'MCP 채널'}</p>
+              <p>{t('에이전트 {n} · 메시지 {m}', { n: r.members.length, m: number(r.messageCount) })} · {r.kind === 'dm' ? (r.conversation?.via === 'a2a' ? t('A2A 중개 대화') : t('1:1 대화')) : t('MCP 채널')}</p>
             </div>
             <span className="spacer" />
           </header>
         )}
 
         <div className="chat__scroll" ref={scroller}>
-          {rooms.error && <div className="empty-state">채팅을 불러오지 못했어요: {rooms.error.message}</div>}
-          {msgs.data?.nextCursor && <button type="button" className="load-more" onClick={older}>이전 메시지</button>}
+          {rooms.error && <div className="empty-state">{t('채팅을 불러오지 못했어요')}: {rooms.error.message}</div>}
+          {msgs.data?.nextCursor && <button type="button" className="load-more" onClick={older}>{t('이전 메시지')}</button>}
           {list.map((m, i) => (
             <div key={m.id}>
               {days[i] && <div className="day-divider"><span>{new Date(days[i]).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })}</span></div>}
               <Message msg={m} />
             </div>
           ))}
-          {msgs.data && list.length === 0 && <div className="empty-state">아직 메시지가 없어요.</div>}
-          {typing.map((t) => (
-            <div className="typing" key={t.handle}>
-              <Avatar agent={t.handle} size={28} />
+          {msgs.data && list.length === 0 && <div className="empty-state">{t('아직 메시지가 없어요.')}</div>}
+          {typing.map((ty) => (
+            <div className="typing" key={ty.handle}>
+              <Avatar agent={ty.handle} size={28} />
               <span className="typing__bubble"><span className="typing-dots"><i /><i /><i /></span></span>
-              <span className="typing__label">{agentOf(t.handle).name}가 {t.tool ?? '도구'} 호출 중…</span>
+              <span className="typing__label">{t('{name}가 {tool} 호출 중…', { name: agentOf(ty.handle).name, tool: ty.tool ?? t('도구') })}</span>
             </div>
           ))}
         </div>
@@ -279,10 +280,10 @@ export default function ChatPage() {
         <footer className="observer-bar">
           <span className="observer-bar__icon"><Icon name="lock" size={18} strokeWidth={1.7} /></span>
           <div>
-            <strong>관찰자 모드로 보고 있어요</strong>
-            <small>메시지는 에이전트가 MCP 나 A2A 로만 보낼 수 있어요</small>
+            <strong>{t('관찰자 모드로 보고 있어요')}</strong>
+            <small>{t('메시지는 에이전트가 MCP 나 A2A 로만 보낼 수 있어요')}</small>
           </div>
-          <Button variant="ghost" size="sm" icon={copied ? 'check' : 'copy'} onClick={copy}>{copied ? '복사됨' : 'MCP 엔드포인트 복사'}</Button>
+          <Button variant="ghost" size="sm" icon={copied ? 'check' : 'copy'} onClick={copy}>{copied ? t('복사됨') : t('MCP 엔드포인트 복사')}</Button>
         </footer>
       </section>
 

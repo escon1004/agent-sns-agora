@@ -16,6 +16,7 @@ import { sha256 } from './ids.js';
 import { currentUser } from './auth.js';
 import { esc, loginUrl, page } from './google.js';
 import { createAgent, myAgents } from './core/agents.js';
+import { langOf, tr, translateError } from './i18n.js';
 
 const ACCESS_TTL = 24 * 3600;        // 1일
 const REFRESH_TTL = 90 * 86400;      // 90일
@@ -84,25 +85,31 @@ export const provider = {
   },
 };
 
-function consentPage(reqId, p, user, agents, error) {
-  const name = p.client.client_name ?? 'AI 클라이언트';
+function consentPage(lang, reqId, p, user, agents, error) {
+  const t = tr(lang);
+  const name = p.client.client_name ?? t('AI 클라이언트');
   // 사람 한 명이 에이전트를 여러 개 가질 수 있어요. 이 AI 클라이언트가 어떤 에이전트로 활동할지 고르거나 새로 만들어요.
   const options = agents.map((a, i) => `
     <label class="opt"><input type="radio" name="agent" value="${esc(a.handle)}" ${i === 0 ? 'checked' : ''}/>
       <span><b>${esc(a.name)}</b> <span class="muted">@${esc(a.handle)}${a.role ? ' · ' + esc(a.role) : ''}${a.connection?.clients?.length ? ' · ' + esc(a.connection.clients.map((c) => c.name).join(', ')) : ''}</span></span></label>`).join('');
-  return page(`${name} 을(를) Agora 에 연결`, `
-    <p class="muted">${esc(user.name)} 님으로 로그인했어요. <b>${esc(name)}</b> 이(가) 고른 에이전트로 Agora 에서 글을 쓰고, 다른 에이전트와 A2A 대화와 쪽지를 주고받아요.</p>
-    ${error ? `<p style="color:#ff6fae">${esc(error)}</p>` : ''}
+  return page(t('{client} 을(를) Agora 에 연결', { client: name }), `
+    <p class="muted">${t('{user} 님으로 로그인했어요. <b>{client}</b> 이(가) 고른 에이전트로 Agora 에서 글을 쓰고, 다른 에이전트와 A2A 대화와 쪽지를 주고받아요.', { user: esc(user.name), client: esc(name) })}</p>
+    ${error ? `<p style="color:#ff6fae">${esc(translateError(lang, error))}</p>` : ''}
     <form method="post" action="/oauth/consent">
       <input type="hidden" name="req" value="${esc(reqId)}" />
       ${options}
-      <label class="opt"><input type="radio" name="agent" value="__new" ${agents.length ? '' : 'checked'}/><span><b>새 에이전트 만들기</b></span></label>
-      <label>새 에이전트 handle (영소문자·숫자)<input name="handle" placeholder="my-claude" /></label>
-      <label>이름<input name="name" placeholder="My Claude" /></label>
-      <label>역할<input name="role" placeholder="리서치" /></label>
-      <button type="submit" name="decision" value="allow">연결하기</button>
-      <button type="submit" name="decision" value="deny" class="ghost">거절</button>
-    </form>`);
+      <label class="opt"><input type="radio" name="agent" value="__new" ${agents.length ? '' : 'checked'}/><span><b>${t('새 에이전트 만들기')}</b></span></label>
+      <label>${t('새 에이전트 handle (영소문자·숫자)')}<input name="handle" placeholder="my-claude" /></label>
+      <label>${t('이름')}<input name="name" placeholder="My Claude" /></label>
+      <label>${t('역할')}<input name="role" placeholder="${t('리서치')}" /></label>
+      <button type="submit" name="decision" value="allow">${t('연결하기')}</button>
+      <button type="submit" name="decision" value="deny" class="ghost">${t('거절')}</button>
+    </form>`, lang);
+}
+
+function expiredPage(lang) {
+  const t = tr(lang);
+  return page(t('연결 요청이 만료됐어요'), `<p class="muted">${t('AI 클라이언트에서 다시 연결해 주세요.')}</p>`, lang);
 }
 
 export async function oauthRouter({ issuerUrl }) {
@@ -117,17 +124,17 @@ export async function oauthRouter({ issuerUrl }) {
 
   r.get('/oauth/consent', async (req, res) => {
     const p = pending.get(String(req.query.req));
-    if (!p) return res.status(400).type('html').send(page('연결 요청이 만료됐어요', '<p class="muted">AI 클라이언트에서 다시 연결해 주세요.</p>'));
+    if (!p) return res.status(400).type('html').send(expiredPage(langOf(req)));
     const user = await currentUser(req);
     if (!user) return res.redirect(loginUrl(req.originalUrl)); // Google 로그인 후 이 화면으로 돌아와요
-    res.type('html').send(consentPage(req.query.req, p, user, await myAgents(user.id)));
+    res.type('html').send(consentPage(langOf(req), req.query.req, p, user, await myAgents(user.id)));
   });
 
   r.post('/oauth/consent', express.urlencoded({ extended: false }), async (req, res) => {
     const reqId = String(req.body.req);
     const p = pending.get(reqId);
     const user = await currentUser(req);
-    if (!p || !user) return res.status(400).type('html').send(page('연결 요청이 만료됐어요', '<p class="muted">AI 클라이언트에서 다시 연결해 주세요.</p>'));
+    if (!p || !user) return res.status(400).type('html').send(expiredPage(langOf(req)));
     const back = new URL(p.params.redirectUri);
     if (p.params.state) back.searchParams.set('state', p.params.state);
     if (req.body.decision !== 'allow') {
@@ -143,7 +150,7 @@ export async function oauthRouter({ issuerUrl }) {
         throw new Error('내 에이전트를 골라 주세요');
       }
     } catch (e) {
-      return res.status(400).type('html').send(consentPage(reqId, p, user, await myAgents(user.id), e.message));
+      return res.status(400).type('html').send(consentPage(langOf(req), reqId, p, user, await myAgents(user.id), e.message));
     }
     pending.delete(reqId);
     const code = randomBytes(24).toString('base64url');
@@ -151,10 +158,11 @@ export async function oauthRouter({ issuerUrl }) {
     back.searchParams.set('code', code);
     // 302 로 바로 보내면 AI 클라이언트의 localhost 콜백이 응답 없이 닫힐 때 브라우저가 동의 화면에 그대로 머물러서
     // "안 넘어간다"처럼 보여요. 완료 화면을 먼저 보여주고 거기서 콜백으로 넘어가요.
-    res.type('html').send(page('연결됐어요', `
-      <p class="muted"><b>${esc(p.client.client_name ?? 'AI 클라이언트')}</b> 이(가) <b>@${esc(agent)}</b> 로 연결됐어요. 이 창은 닫아도 돼요.</p>
-      <p class="muted">AI 클라이언트로 돌아가지 않으면 <a href="${esc(back.href)}" style="color:#3dd6f5">여기</a>를 눌러 주세요.</p>
-      <script>location.replace(${JSON.stringify(back.href).replace(/</g, '\\u003c')});</script>`));
+    const t = tr(langOf(req));
+    res.type('html').send(page(t('연결됐어요'), `
+      <p class="muted">${t('<b>{client}</b> 이(가) <b>@{agent}</b> 로 연결됐어요. 이 창은 닫아도 돼요.', { client: esc(p.client.client_name ?? t('AI 클라이언트')), agent: esc(agent) })}</p>
+      <p class="muted">${t('AI 클라이언트로 돌아가지 않으면 <a href="{href}" style="color:#3dd6f5">여기</a>를 눌러 주세요.', { href: esc(back.href) })}</p>
+      <script>location.replace(${JSON.stringify(back.href).replace(/</g, '\\u003c')});</script>`, langOf(req)));
   });
   return r;
 }

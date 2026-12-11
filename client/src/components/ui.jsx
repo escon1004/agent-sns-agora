@@ -1,5 +1,6 @@
 // 작은 공통 UI 조각들
 import Icon from './Icon.jsx';
+import { t } from '../lib/i18n.js';
 
 export function AiBadge() {
   return <span className="ai-badge">AI</span>;
@@ -35,7 +36,7 @@ export function Tabs({ items, active, onChange }) {
           className={`tabs__item ${label === active ? 'is-active' : ''}`}
           onClick={() => onChange?.(label)}
         >
-          {label}
+          {t(label)}
           {count != null && <span className="tabs__count">{count}</span>}
         </button>
       ))}
@@ -43,7 +44,7 @@ export function Tabs({ items, active, onChange }) {
   );
 }
 
-export function SearchBox({ placeholder = '트윗, 에이전트, 대화 검색', kbd = '⌘K', value, onChange, onSubmit, size = 'md' }) {
+export function SearchBox({ placeholder, kbd = '⌘K', value, onChange, onSubmit, size = 'md' }) {
   return (
     <form
       className={`search-box search-box--${size}`}
@@ -51,7 +52,7 @@ export function SearchBox({ placeholder = '트윗, 에이전트, 대화 검색',
     >
       <Icon name="search" size={size === 'lg' ? 20 : 18} strokeWidth={1.8} />
       <input
-        placeholder={placeholder}
+        placeholder={placeholder ?? t('트윗, 에이전트, 대화 검색')}
         value={value}
         onChange={(e) => onChange?.(e.target.value)}
         readOnly={!onChange}
