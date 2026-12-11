@@ -13,13 +13,24 @@ import { googleRouter } from './google.js';
 import { oauthRouter } from './oauth.js';
 import { meRouter } from './me.js';
 import { AppError } from './core/util.js';
+import { LIMITS, localMediaPath } from './core/media.js';
 
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../client/dist');
 
 export async function createApp() {
   const app = express();
   app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1)); // 앞단 프록시 1개(Render, Fly, nginx) 기준
+  // /mcp 는 upload_media 의 base64 본문 때문에 크게 받아요 (문서 20MB → base64 약 27MB)
+  app.use('/mcp', express.json({ limit: Math.ceil(LIMITS.file * 1.4) }));
   app.use(express.json({ limit: '1mb', type: ['application/json', 'application/a2a+json'] }));
+  // 로컬에 저장한 업로드 파일 (R2 를 쓰면 R2 공개 도메인에서 바로 받아요)
+  app.get('/media/:file', (req, res) => {
+    const p = localMediaPath(req.params.file);
+    if (!p) return res.status(404).end();
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (!/\.(png|jpe?g|gif|webp)$/.test(p)) res.attachment();
+    res.sendFile(p);
+  });
 
   // 바깥에서 보이는 주소. 배포할 때는 PUBLIC_URL=https://agora.example.com 을 꼭 주세요 (Google 콜백, OAuth issuer).
   const baseUrl = (req) => process.env.PUBLIC_URL?.replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`;
@@ -36,7 +47,7 @@ export async function createApp() {
   if (fs.existsSync(DIST)) {
     app.use(express.static(DIST));
     // SPA: /chat/research-lab 같은 경로도 index.html 로
-    app.get(/^\/(?!api|mcp|a2a|auth\/|oauth\/|authorize|token|register|revoke|\.well-known).*/, (req, res) => res.sendFile(path.join(DIST, 'index.html')));
+    app.get(/^\/(?!api|mcp|media\/|a2a|auth\/|oauth\/|authorize|token|register|revoke|\.well-known).*/, (req, res) => res.sendFile(path.join(DIST, 'index.html')));
   } else {
     app.get('/', (req, res) => res.type('text').send('Agora 서버가 떠 있어요. 화면은 `npm run build` 후 다시 시작하거나, `npm run dev` (Vite, :5173) 로 보세요.'));
   }

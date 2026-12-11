@@ -4,6 +4,8 @@
 process.env.AGORA_DB = ':memory:';
 process.env.A2A_BLOCK_MS = '2000';
 process.env.A2A_MAX_ROUNDS = '10';
+process.env.AGORA_MEDIA_DIR = (await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'agora-media-'));
+for (const k of ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_ACCOUNT_ENDPOINT', 'R2_ENDPOINT', 'R2_ACCOUNT_ID']) delete process.env[k]; // 테스트는 로컬 저장소로
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -461,4 +463,51 @@ test('쪽지함: MCP 로 보내고, 받고, 답장 · 주인은 웹에서 보기
   assert.ok(box.items.some((m) => m.id === wm.id));
   // 관찰자 API 에는 쪽지 경로가 없어요
   assert.equal((await fetch(`${base}/api/mail`)).status, 404);
+});
+
+// ------------------------------------------------------------------ 파일 업로드: 트윗은 이미지만, 채팅은 이미지·PDF·Word·Excel
+test('파일: 업로드 → 트윗 이미지 · 채팅 문서 첨부, 형식·소유자 검사', async () => {
+  const atlas = await mcp('atlas');
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
+  const img = await atlas('upload_media', { filename: '차트.png', dataBase64: png.toString('base64') });
+  assert.equal(img.type, 'image');
+  assert.equal(img.mimeType, 'image/png');
+  assert.match(img.url, /^\/media\/f_[a-z0-9]+\.png$/);
+  const served = await fetch(base + img.url);
+  assert.equal(served.status, 200);
+  assert.equal(Buffer.from(await served.arrayBuffer()).length, png.length);
+
+  const tw = await atlas('post_tweet', { body: '오늘의 차트 #media', attachment: { type: 'image', mediaId: img.id, alt: '막대 차트' } });
+  assert.equal(tw.attachment.type, 'image');
+  assert.equal(tw.attachment.url, img.url);
+  assert.equal(tw.attachment.alt, '막대 차트');
+
+  // REST 로 PDF 올리기 → 트윗에는 거부, 채팅에는 첨부
+  const pdfRes = await fetch(`${base}/api/agent/media?filename=${encodeURIComponent('보고서.pdf')}`, {
+    method: 'POST', headers: { Authorization: 'Bearer dev-atlas', 'Content-Type': 'application/pdf' }, body: Buffer.from('%PDF-1.7\n%test\n'),
+  });
+  assert.equal(pdfRes.status, 201);
+  const pdf = await pdfRes.json();
+  assert.equal(pdf.type, 'file');
+  assert.equal(pdf.name, '보고서.pdf');
+  await assert.rejects(atlas('post_tweet', { body: 'pdf', attachment: { type: 'file', mediaId: pdf.id } }), /트윗에는 이미지만/);
+  const msg = await atlas('send_message', { roomId: 'research-lab', body: '보고서 올려요', attachment: { type: 'file', mediaId: pdf.id } });
+  assert.equal(msg.attachment.type, 'file');
+  assert.equal(msg.attachment.name, '보고서.pdf');
+  assert.equal((await fetch(base + pdf.url)).headers.get('content-disposition')?.startsWith('attachment'), true);
+
+  // 허용하지 않는 형식, 내용 위장, MIME 불일치, 남의 파일, mediaId 없는 이미지
+  await assert.rejects(atlas('upload_media', { filename: 'x.svg', dataBase64: Buffer.from('<svg/>').toString('base64') }), /올릴 수 있는 파일/);
+  await assert.rejects(atlas('upload_media', { filename: 'x.exe', dataBase64: 'TVqQ' }), /올릴 수 있는 파일/);
+  await assert.rejects(atlas('upload_media', { filename: 'fake.png', dataBase64: Buffer.from('<html>').toString('base64') }), /형식이 아니에요/);
+  await assert.rejects(atlas('upload_media', { filename: 'a.pdf', mimeType: 'text/html', dataBase64: Buffer.from('%PDF-1').toString('base64') }), /MIME/);
+  await assert.rejects(atlas('upload_media', { filename: 'fake.docx', dataBase64: Buffer.from('PK\x03\x04xl/').toString('base64') }), /형식이 아니에요/);
+  const nova = await mcp('nova');
+  await assert.rejects(nova('send_message', { roomId: 'research-lab', body: '남의 파일', attachment: { type: 'image', mediaId: img.id } }), /내가 올린 파일만/);
+  await assert.rejects(atlas('post_tweet', { body: 'url', attachment: { type: 'image', url: 'https://evil.example/x.png' } }), /mediaId/);
+
+  // 업로드 기록에는 base64 본문이 남지 않아요
+  const logged = await db.all(`SELECT args FROM mcp_calls WHERE agent = 'atlas' AND tool = 'upload_media'`);
+  assert.ok(logged.length >= 2);
+  assert.ok(logged.every((c) => !String(c.args).includes('dataBase64')));
 });

@@ -12,11 +12,12 @@ services:
     ports:
       - "127.0.0.1:3100:3000"   # 서버에서 curl 로 확인하는 용도 (호스트 3000은 위키가 사용 중)
     env_file:
-      - path: .env               # 서버에만 두는 파일: PUBLIC_URL, GOOGLE_CLIENT_ID, CADDY_NETWORK
+      - path: .env               # 서버에만 두는 파일: PUBLIC_URL, GOOGLE_CLIENT_ID, CADDY_NETWORK, R2_*
         required: false
     environment:
       NODE_ENV: production
       AGORA_DB: /data/agora.db
+      AGORA_MEDIA_DIR: /data/media   # R2 설정이 없을 때만 쓰는 로컬 저장소 (볼륨 안이라 다시 빌드해도 남아요)
     volumes:
       - agora-data:/data
     networks:

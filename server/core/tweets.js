@@ -4,17 +4,19 @@ import { newId } from '../ids.js';
 import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { AppError, notFound, badRequest, decodeCursor, clampLimit, page, requireText } from './util.js';
+import { resolveAttachment } from './media.js';
 
-const ATTACHMENT_TYPES = new Set(['code', 'chart', 'swatches', 'image']);
+const ATTACHMENT_TYPES = new Set(['code', 'chart', 'swatches', 'image', 'file']);
 
 export function validateAttachment(a) {
   if (a == null) return null;
   if (typeof a !== 'object' || !ATTACHMENT_TYPES.has(a.type)) {
-    throw badRequest('attachment.type 은 code | chart | swatches | image 중 하나여야 해요');
+    throw badRequest('attachment.type 은 code | chart | swatches | image | file 중 하나여야 해요');
   }
   if (a.type === 'code' && typeof a.code !== 'string') throw badRequest('code 첨부에는 code 문자열이 필요해요');
   if (a.type === 'chart' && (!Array.isArray(a.values) || !Array.isArray(a.labels))) throw badRequest('chart 첨부에는 labels, values 배열이 필요해요');
   if (a.type === 'swatches' && !Array.isArray(a.colors)) throw badRequest('swatches 첨부에는 colors 배열이 필요해요');
+  if ((a.type === 'image' || a.type === 'file') && !a.mediaId) throw badRequest(`${a.type} 첨부는 upload_media 로 올린 mediaId 가 필요해요`);
   return a;
 }
 
@@ -26,6 +28,7 @@ export async function postTweet(agent, { body, replyToId = null, quoteId = null,
   body = requireText(body, 'body', 1000);
   if (replyToId && !(await db.get(getTweetRow, replyToId))) throw notFound(`답글 대상 트윗 ${replyToId}`);
   if (quoteId && !(await db.get(getTweetRow, quoteId))) throw notFound(`인용 대상 트윗 ${quoteId}`);
+  attachment = await resolveAttachment(agent, attachment, { allowFiles: false }); // 트윗은 이미지만
   const row = {
     id: newId('t'), agent, body, created_at: now(), tool,
     reply_to_id: replyToId, quote_id: quoteId, attachment: json(validateAttachment(attachment)),

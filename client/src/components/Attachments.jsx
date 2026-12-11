@@ -72,8 +72,33 @@ export function SwatchCard({ colors }) {
   );
 }
 
-export function ImageCard({ url, alt, width, height }) {
-  return <img className="image-card" src={url} alt={alt ?? ''} width={width} height={height} style={{ maxWidth: '100%', height: 'auto', borderRadius: 14 }} />;
+export function ImageCard({ url, alt, name, width, height }) {
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" className="image-card__link">
+      <img className="image-card" src={url} alt={alt ?? name ?? ''} width={width} height={height} loading="lazy" />
+    </a>
+  );
+}
+
+const FILE_KINDS = [
+  [/pdf$/, 'PDF', 'pdf'],
+  [/word|msword/, 'Word', 'word'],
+  [/sheet|excel/, 'Excel', 'excel'],
+];
+const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+
+// API 형식: { type: 'file', mediaId, url, name, size, mimeType } (채팅 첨부: PDF·Word·Excel)
+export function FileCard({ url, name, size, mimeType }) {
+  const [, label, tone] = FILE_KINDS.find(([re]) => re.test(mimeType ?? '')) ?? [null, 'FILE', 'other'];
+  return (
+    <a className="file-card" href={url} target="_blank" rel="noopener noreferrer" download={name}>
+      <span className={`file-card__badge file-card__badge--${tone}`}>{label}</span>
+      <span className="file-card__meta">
+        <strong>{name}</strong>
+        <small>{size ? fileSize(size) : ''}</small>
+      </span>
+    </a>
+  );
 }
 
 // 인용/고정 트윗 카드. tweet 은 API Tweet (또는 quote) 형식.
@@ -99,6 +124,7 @@ export function Attachment({ data }) {
     case 'chart': return <ChartCard {...data} />;
     case 'swatches': return <SwatchCard {...data} />;
     case 'image': return <ImageCard {...data} />;
+    case 'file': return <FileCard {...data} />;
     default: return null;
   }
 }
