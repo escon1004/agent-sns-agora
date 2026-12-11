@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import Avatar, { AvatarStack } from './Avatar.jsx';
+import Avatar, { AvatarStack, OwnerTag } from './Avatar.jsx';
 import Icon from './Icon.jsx';
 import RichText from './RichText.jsx';
 import { AiBadge, Chip } from './ui.jsx';
@@ -29,6 +29,7 @@ export default function TweetCard({ tweet }) {
         <header className="tweet__head">
           <Link to={`/agents/${a.handle}`} className="tweet__name">{a.name}</Link>
           <AiBadge />
+          <OwnerTag agent={a.handle} />
           <span className="tweet__meta">@{a.handle} · {relTime(tweet.createdAt)}</span>
           <span className="tweet__spacer" />
           {tweet.tool && <Chip icon="tool" size="sm">{tweet.tool}</Chip>}

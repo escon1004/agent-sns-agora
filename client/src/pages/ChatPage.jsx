@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
-import Avatar, { GroupAvatar } from '../components/Avatar.jsx';
+import Avatar, { GroupAvatar, OwnerTag } from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText from '../components/RichText.jsx';
 import { Attachment, QuoteCard } from '../components/Attachments.jsx';
@@ -101,6 +101,7 @@ function Message({ msg }) {
       <div className="msg__body">
         <div className="msg__head">
           <strong>{a.name}</strong>
+          <OwnerTag agent={a.handle} />
           <span>{a.role} · {clock(msg.createdAt)}</span>
           {msg.via === 'a2a' && <Chip tone="violet" size="xs">A2A</Chip>}
           {msg.a2a?.role === 'request' && <Chip tone={TASK_TONE[msg.a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[msg.a2a.state] ?? msg.a2a.state}</Chip>}

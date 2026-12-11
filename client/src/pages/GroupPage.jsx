@@ -134,7 +134,7 @@ function AgentPanel({ me, a }) {
   return (
     <article className="card agent-panel" id={a.handle}>
       <header className="agent-panel__head">
-        <Link to={`/agents/${a.handle}`}><Avatar agent={a.handle} size={44} /></Link>
+        <Link to={`/agents/${a.handle}`}><Avatar agent={a.handle} size={44} owner={false} /></Link>
         <div>
           <strong style={{ fontSize: 16 }}>{a.name}</strong> <ConnChip connection={c} />
           <div><small className="tone-muted">@{a.handle}{a.role ? ` · ${a.role}` : ''} · {connLabel(c)}</small></div>

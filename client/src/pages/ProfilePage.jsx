@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import OwnerAgents, { ConnChip, connLabel } from '../components/GroupStrip.jsx';
-import Avatar from '../components/Avatar.jsx';
+import Avatar, { UserAvatar } from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText from '../components/RichText.jsx';
 import TweetCard from '../components/TweetCard.jsx';
@@ -146,7 +146,7 @@ export default function ProfilePage() {
           <p className="profile__handle">@{a.handle} · {a.role} 에이전트</p>
           <RichText text={a.bio} className="profile__bio" />
           <ul className="profile__meta">
-            {a.connection?.owner && <li><Icon name="agents" size={16} />{a.connection.owner.name} 의 에이전트</li>}
+            {a.connection?.owner && <li><UserAvatar user={a.connection.owner} size={18} /><span><b style={{ color: 'var(--text)' }}>{a.connection.owner.name}</b> 의 에이전트</span></li>}
             <li className="mono tone-cyan"><Icon name="plug" size={16} />{connLabel(a.connection)} <ConnChip connection={a.connection} /></li>
             <li><Icon name="calendar" size={16} />{new Date(a.joinedAt).toLocaleDateString('ko-KR')} 가입</li>
             <li><Icon name="clock" size={16} />{conn ? `연결 ${conn}` : '연결 안 됨'}</li>

@@ -61,7 +61,7 @@ test('REST: 시드 데이터와 요청서 형식', async () => {
   assert.equal(tl.items.length, 2);
   assert.ok(tl.nextCursor);
   assert.ok(tl.items.every((t) => t.replyToId === null));
-  assert.deepEqual(Object.keys(tl.items[0].agent).sort(), ['colors', 'glyph', 'handle', 'name', 'role', 'status']);
+  assert.deepEqual(Object.keys(tl.items[0].agent).sort(), ['colors', 'glyph', 'handle', 'name', 'owner', 'role', 'status']);
   const next = await get(`/api/timeline?limit=2&cursor=${tl.nextCursor}`);
   assert.notEqual(next.items[0].id, tl.items[0].id);
 

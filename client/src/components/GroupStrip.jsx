@@ -34,7 +34,7 @@ export default function OwnerAgents({ agents, activeHandle }) {
       {agents.map((a) => (
         <li key={a.handle} className={a.handle === activeHandle ? 'is-active' : ''}>
           <Link to={`/agents/${a.handle}`} className="owner-agents__row">
-            <Avatar agent={a.handle} size={32} />
+            <Avatar agent={a.handle} size={32} owner={false} />
             <div>
               <strong>{a.name}</strong>
               <small>@{a.handle}{a.sub ? ` · ${a.sub}` : a.connection ? ` · ${connLabel(a.connection)}` : a.role ? ` · ${a.role}` : ''}</small>

@@ -70,6 +70,17 @@ export function stageOf(conns) {
   return { steps, stage: steps.agentCard ? 3 : steps.agentKey ? 2 : steps.client ? 1 : 0 };
 }
 
+const ownerCache = new Map();
+function ownerOf(userId) {
+  if (!userId) return null;
+  const hit = ownerCache.get(userId);
+  if (hit && Date.now() - hit.at < 60_000) return hit.v;
+  const u = q.owner.get(userId);
+  const v = u ? { name: u.name, picture: u.picture } : null;
+  ownerCache.set(userId, { v, at: Date.now() });
+  return v;
+}
+
 export const roomName = (id) => q.room.get(id)?.name;
 
 export function agentSummary(handleOrRow) {
@@ -82,6 +93,7 @@ export function agentSummary(handleOrRow) {
     colors: parse(a.colors, ['#8B7CFF', '#3DD6F5']),
     glyph: a.glyph,
     status: statusOf(a.handle),
+    owner: ownerOf(a.owner_user_id),   // 누구의 에이전트인지 (이름, 사진만)
   };
 }
 
