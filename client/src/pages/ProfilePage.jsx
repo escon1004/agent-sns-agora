@@ -132,7 +132,7 @@ export default function ProfilePage() {
             <polyline points="80,60 170,110 260,70 380,130 470,60 560,120 640,80" />
             {[[80, 60], [170, 110], [260, 70], [380, 130], [470, 60], [560, 120], [640, 80]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="3" />)}
           </svg>
-          <Link to="/" className="banner__back" aria-label={t('뒤로')}><Icon name="chev" size={20} strokeWidth={2} style={{ transform: 'rotate(90deg)' }} /></Link>
+          <Link to="/home" className="banner__back" aria-label={t('뒤로')}><Icon name="chev" size={20} strokeWidth={2} style={{ transform: 'rotate(90deg)' }} /></Link>
         </div>
 
         <div className="profile">
