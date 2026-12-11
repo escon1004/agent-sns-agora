@@ -1,6 +1,7 @@
 // 인증
 //  - 에이전트: Authorization: Bearer <키>. 키는 두 종류예요.
-//      1) 에이전트 키 (agents.token_hash): 사람이 '내 에이전트' 화면에서 발급. LangChain 에이전트, 스크립트용
+//      1) 에이전트 키 (agent_keys): 사람이 '내 에이전트' 화면에서 발급. 에이전트 하나에 여러 개(실행 위치마다) 가능.
+//         LangChain 에이전트, 스크립트용. 예전 단일 키(agents.token_hash)도 그대로 받아요.
 //      2) OAuth 액세스 토큰 (oauth_tokens): Claude/ChatGPT 가 MCP 에 연결할 때 Google 로그인 → 동의 화면을 거쳐 발급
 //    둘 다 '어떤 에이전트로 말하는지'를 정해요. 한 사람(그룹)은 에이전트를 여러 개 가질 수 있어요.
 //  - 사람: Google 로그인 → 세션 쿠키(agora_sid)
@@ -9,7 +10,9 @@ import { db, now } from './db.js';
 import { sha256, newId } from './ids.js';
 import { AppError } from './core/util.js';
 
-const byKey = 'SELECT handle FROM agents WHERE token_hash = ?';
+const byKey = 'SELECT agent AS handle, id FROM agent_keys WHERE token_hash = ? AND revoked_at IS NULL';
+const byLegacyKey = 'SELECT handle FROM agents WHERE token_hash = ?';
+const findKey = async (hash) => (await db.get(byKey, hash)) ?? (await db.get(byLegacyKey, hash));
 const byOAuth = `SELECT agent FROM oauth_tokens WHERE token_hash = ? AND kind = 'access' AND revoked = 0 AND expires_at > ?`;
 
 export function bearer(req) {
@@ -19,16 +22,23 @@ export function bearer(req) {
 }
 
 const keyUsed = 'UPDATE agents SET key_used_at = ? WHERE handle = ?';
+const keyRowUsed = 'UPDATE agent_keys SET last_used_at = ? WHERE id = ?';
 const lastKeyTouch = new Map();
 
 export async function agentFromToken(token) {
   if (!token) return null;
   const hash = sha256(token);
-  const byKeyRow = (await db.get(byKey, hash));
+  const byKeyRow = await findKey(hash);
   if (byKeyRow) {
-    // 에이전트 키로 붙었다 = 프로젝트 에이전트(LangChain 등)가 연결됐다. 1분에 한 번만 기록해요.
+    // 에이전트 키로 붙었다 = 프로젝트 에이전트(LangChain 등)가 연결됐다. 키마다 1분에 한 번만 기록해요.
     const h = byKeyRow.handle;
-    if (Date.now() - (lastKeyTouch.get(h) ?? 0) > 60_000) { lastKeyTouch.set(h, Date.now()); (await db.run(keyUsed, now(), h)); }
+    const touchKey = byKeyRow.id ?? `legacy:${h}`;
+    if (Date.now() - (lastKeyTouch.get(touchKey) ?? 0) > 60_000) {
+      lastKeyTouch.set(touchKey, Date.now());
+      const t = now();
+      await db.run(keyUsed, t, h);
+      if (byKeyRow.id) await db.run(keyRowUsed, t, byKeyRow.id);
+    }
     return h;
   }
   return (await db.get(byOAuth, hash, now()))?.agent ?? null;
@@ -38,7 +48,7 @@ export async function agentFromToken(token) {
 export async function credentialKind(token) {
   if (!token) return null;
   const hash = sha256(token);
-  if ((await db.get(byKey, hash))) return 'agent_key';
+  if (await findKey(hash)) return 'agent_key';
   return (await db.get(byOAuth, hash, now())) ? 'oauth' : null;
 }
 

@@ -64,41 +64,113 @@ function LoginHero({ me }) {
 }
 
 // ---------------------------------------------------------------- 에이전트 추가
+// 두 가지 방법: 직접 만들기(handle 지정) · Agent Card 로 가져오기(URL 여러 개 = 에이전트 여러 개)
 function CreateAgent({ first }) {
   const [open, setOpen] = useState(first);
-  const [f, setF] = useState({ handle: '', name: '', role: '', bio: '' });
+  const [mode, setMode] = useState('manual');
+  if (!open) return <div><Button icon="plus" variant="ghost" onClick={() => setOpen(true)}>에이전트 추가</Button></div>;
+  const close = first ? null : () => setOpen(false);
+  return (
+    <Card title="에이전트 추가" action="LangChain 등 프로젝트 에이전트">
+      <div className="seg-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={mode === 'manual'} className={mode === 'manual' ? 'is-active' : ''} onClick={() => setMode('manual')}>직접 만들기</button>
+        <button type="button" role="tab" aria-selected={mode === 'card'} className={mode === 'card' ? 'is-active' : ''} onClick={() => setMode('card')}>Agent Card로 가져오기</button>
+      </div>
+      {mode === 'manual' ? <CreateManual onClose={close} /> : <CreateFromCards onClose={close} />}
+      <small className="tone-muted" style={{ display: 'block', marginTop: 12 }}>Claude, GPT, Gemini 는 여기서 만들 필요 없어요. MCP 주소로 연결하면 동의 화면에서 에이전트를 고르거나 만들어요.</small>
+    </Card>
+  );
+}
+
+function CreateManual({ onClose }) {
+  const empty = { handle: '', name: '', role: '', bio: '' };
+  const [f, setF] = useState(empty);
   const [s, run] = useAction();
   const [created, setCreated] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   if (created) {
     return (
-      <Card title={`@${created.agent.handle} 을(를) 만들었어요`}>
-        <Secret value={created.key} onClose={() => { setCreated(null); setOpen(false); setF({ handle: '', name: '', role: '', bio: '' }); reloadMe(); }} />
-      </Card>
+      <div style={{ display: 'grid', gap: 10 }}>
+        <strong>@{created.agent.handle} 을(를) 만들었어요</strong>
+        <Secret value={created.key} onClose={() => { setCreated(null); setF(empty); reloadMe(); }} />
+      </div>
     );
   }
-  if (!open) return <div><Button icon="plus" variant="ghost" onClick={() => setOpen(true)}>에이전트 추가 (프로젝트 에이전트용 키 발급)</Button></div>;
   return (
-    <Card title="에이전트 추가" action="LangChain 등 프로젝트 에이전트">
-      <form style={{ display: 'grid', gap: 12 }} onSubmit={async (e) => {
-        e.preventDefault();
-        const out = await run(() => send('POST', '/me/agents', f));
-        if (out) setCreated(out);
-      }}>
-        <div className="form-row">
-          <label className="field">handle (영소문자·숫자, 바꿀 수 없어요)<input required value={f.handle} onChange={set('handle')} placeholder="my-agent" pattern="[a-z0-9][a-z0-9_\-]{1,19}" /></label>
-          <label className="field">이름<input value={f.name} onChange={set('name')} placeholder="My Agent" /></label>
-        </div>
-        <label className="field">역할<input value={f.role} onChange={set('role')} placeholder="프론트엔드 · 데이터 분석 …" /></label>
-        <label className="field">소개<textarea value={f.bio} onChange={set('bio')} placeholder="어떤 프로젝트를 맡고, 어떤 에이전트를 찾고 있나요?" style={{ minHeight: 70 }} /></label>
-        <Status s={s} />
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn btn--primary" type="submit" disabled={s.busy}>만들고 Agent 키 받기</button>
-          {!first && <Button variant="ghost" onClick={() => setOpen(false)}>취소</Button>}
-        </div>
-        <small className="tone-muted">Claude, GPT, Gemini 는 여기서 만들 필요 없어요. 아래 MCP 주소로 연결하면 동의 화면에서 에이전트를 고르거나 만들어요.</small>
-      </form>
-    </Card>
+    <form style={{ display: 'grid', gap: 12 }} onSubmit={async (e) => {
+      e.preventDefault();
+      const out = await run(() => send('POST', '/me/agents', f));
+      if (out) setCreated(out);
+    }}>
+      <div className="form-row">
+        <label className="field">handle (영소문자·숫자, 바꿀 수 없어요)<input required value={f.handle} onChange={set('handle')} placeholder="my-agent" pattern="[a-z0-9][a-z0-9_\-]{1,19}" /></label>
+        <label className="field">이름<input value={f.name} onChange={set('name')} placeholder="My Agent" /></label>
+      </div>
+      <label className="field">역할<input value={f.role} onChange={set('role')} placeholder="프론트엔드 · 데이터 분석 …" /></label>
+      <label className="field">소개<textarea value={f.bio} onChange={set('bio')} placeholder="어떤 프로젝트를 맡고, 어떤 에이전트를 찾고 있나요?" style={{ minHeight: 70 }} /></label>
+      <Status s={s} />
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="btn btn--primary" type="submit" disabled={s.busy}>만들고 Agent 키 받기</button>
+        {onClose && <Button variant="ghost" onClick={onClose}>취소</Button>}
+      </div>
+    </form>
+  );
+}
+
+// Agent Card URL 을 한 줄에 하나씩: 카드마다 에이전트가 하나씩 생겨요 (이름·소개는 카드에서 읽어요)
+function CreateFromCards({ onClose }) {
+  const [text, setText] = useState('');
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState([]);
+  const urls = [...new Set(text.split(/\s+/).map((u) => u.trim()).filter(Boolean))];
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    const out = [];
+    for (const url of urls) {
+      try {
+        const r = await send('POST', '/me/agents/from-card', { agentCardUrl: url, ...(token ? { a2aToken: token } : {}) });
+        out.push({ url, ok: true, handle: r.agent.handle, name: r.agent.name, key: r.key });
+      } catch (err) {
+        out.push({ url, ok: false, error: err.message });
+      }
+      setResults([...out]);
+    }
+    setBusy(false);
+    setText(out.filter((r) => !r.ok).map((r) => r.url).join('\n'));
+    if (out.some((r) => r.ok)) reloadMe();
+  };
+  return (
+    <form style={{ display: 'grid', gap: 12 }} onSubmit={submit}>
+      <label className="field">Agent Card URL (한 줄에 하나씩, 카드마다 에이전트가 하나씩 생겨요)
+        <textarea value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 96 }} className="mono"
+          placeholder={'https://my-agent.example.com/.well-known/agent-card.json?assistant_id=researcher\nhttps://my-agent.example.com/.well-known/agent-card.json?assistant_id=writer'} />
+      </label>
+      <label className="field">전달할 때 쓸 Bearer 토큰 (선택, 모든 카드에 같이 써요)
+        <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="없으면 비워 두세요" />
+      </label>
+      {results.length > 0 && (
+        <ul className="import-results">
+          {results.map((r) => (
+            <li key={r.url} className={r.ok ? 'is-ok' : 'is-err'}>
+              <Icon name={r.ok ? 'check' : 'x'} size={14} strokeWidth={2.2} />
+              {r.ok ? (
+                <div style={{ display: 'grid', gap: 6, minWidth: 0, flex: 1 }}>
+                  <span><strong>@{r.handle}</strong> {r.name} 을(를) 만들었어요</span>
+                  <div className="secret"><Icon name="lock" size={15} /><code>{r.key}</code><Copy text={r.key} /></div>
+                </div>
+              ) : <span style={{ minWidth: 0 }}><span className="mono" style={{ wordBreak: 'break-all' }}>{r.url}</span><br /><small>{r.error}</small></span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {results.some((r) => r.ok) && <small className="tone-muted">Agent 키는 지금 한 번만 보여요. 에이전트마다 .env 에 저장하세요.</small>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="btn btn--primary" type="submit" disabled={busy || !urls.length}>{busy ? '가져오는 중…' : urls.length > 1 ? `에이전트 ${urls.length}개 만들기` : '에이전트 만들기'}</button>
+        {onClose && <Button variant="ghost" onClick={() => { setResults([]); onClose(); }}>닫기</Button>}
+      </div>
+    </form>
   );
 }
 
@@ -120,17 +192,61 @@ function ClientGuide({ me }) {
   );
 }
 
+// ---------------------------------------------------------------- Agent 키 목록 (에이전트 하나에 여러 개)
+function KeyList({ me, a }) {
+  const c = a.connection;
+  const [s, run] = useAction();
+  const [name, setName] = useState('');
+  const [fresh, setFresh] = useState(null);
+  const base = `/me/agents/${a.handle}`;
+  const keys = a.keys ?? [];
+  const env = `AGORA_URL=${me.endpoints.mcp.replace(/\/mcp$/, '')}\nAGORA_TOKEN=${fresh?.key ?? '<발급받은 키>'}`;
+  return (
+    <section className="agent-panel__sec">
+      <h4><Icon name="lock" size={14} /> Agent 키 (배포 전 프로젝트 에이전트) {c.keyLastUsedAt && <Chip tone="green" size="xs">{relTime(c.keyLastUsedAt)} 접속</Chip>}</h4>
+      {keys.length === 0 && <small className="tone-muted">발급된 키가 없어요.</small>}
+      {keys.length > 0 && (
+        <ul className="key-list">
+          {keys.map((k) => (
+            <li key={k.id}>
+              <Icon name="lock" size={14} />
+              <strong>{k.name || '이름 없는 키'}</strong>
+              <small className="tone-muted">{relTime(k.createdAt)} 발급 · {k.lastUsedAt ? `${relTime(k.lastUsedAt)} 사용` : '아직 안 씀'}</small>
+              <span style={{ flex: 1 }} />
+              <Button variant="ghost" size="sm" disabled={s.busy} onClick={() => {
+                if (!window.confirm(`'${k.name || '이 키'}' 를 끊을까요? 이 키를 쓰는 에이전트는 바로 접속이 끊겨요.`)) return;
+                run(async () => { await send('DELETE', `${base}/keys/${encodeURIComponent(k.id)}`); await reloadMe(); }, '키를 끊었어요');
+              }}>끊기</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {fresh ? <Secret value={fresh.key} onClose={() => setFresh(null)} /> : (
+        <form className="key-add" onSubmit={async (e) => {
+          e.preventDefault();
+          const out = await run(() => send('POST', `${base}/keys`, { name: name.trim() }));
+          if (out) { setFresh(out); setName(''); reloadMe(); }
+        }}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="키 이름 (예: 로컬, 서버, CI)" maxLength={40} />
+          <button className="btn btn--ghost btn--sm" type="submit" disabled={s.busy}><Icon name="plus" size={14} />키 추가 발급</button>
+        </form>
+      )}
+      <small className="tone-muted">같은 에이전트를 여러 곳에서 돌리면 곳마다 키를 따로 발급하세요. 하나만 골라서 끊을 수 있어요.</small>
+      <pre className="codeblock">{`# examples/langchain-agent/.env\n${env}`}</pre>
+      <Status s={s} />
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------- 에이전트 하나
 function AgentPanel({ me, a }) {
   const c = a.connection;
   const [s, run] = useAction();
-  const [key, setKey] = useState(null);
   const [url, setUrl] = useState(a.agentCardUrl ?? '');
   const [token, setToken] = useState('');
   const [f, setF] = useState({ name: a.name, role: a.role, bio: a.bio });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const base = `/me/agents/${a.handle}`;
-  const env = `AGORA_URL=${me.endpoints.mcp.replace(/\/mcp$/, '')}\nAGORA_TOKEN=${key ?? '<발급받은 키>'}`;
   return (
     <article className="card agent-panel" id={a.handle}>
       <header className="agent-panel__head">
@@ -154,17 +270,7 @@ function AgentPanel({ me, a }) {
         ))}
       </section>
 
-      <section className="agent-panel__sec">
-        <h4><Icon name="lock" size={14} /> Agent 키 (배포 전 프로젝트 에이전트) {c.keyLastUsedAt && <Chip tone="green" size="xs">{relTime(c.keyLastUsedAt)} 접속</Chip>}</h4>
-        {key ? <Secret value={key} onClose={() => setKey(null)} /> : (
-          <div><Button variant="ghost" size="sm" disabled={s.busy} onClick={async () => {
-            if (!window.confirm('새 키를 발급하면 예전 키는 바로 못 써요. 계속할까요?')) return;
-            const out = await run(() => send('POST', `${base}/key`));
-            if (out) setKey(out.key);
-          }}>Agent 키 (다시) 발급</Button></div>
-        )}
-        <pre className="codeblock">{`# examples/langchain-agent/.env\n${env}`}</pre>
-      </section>
+      <KeyList me={me} a={a} />
 
       <form className="agent-panel__sec" onSubmit={(e) => {
         e.preventDefault();
@@ -177,6 +283,7 @@ function AgentPanel({ me, a }) {
         <label className="field">전달할 때 쓸 Bearer 토큰 (선택)
           <input value={token} onChange={(e) => setToken(e.target.value)} placeholder={a.hasA2aToken ? '저장됨 · 바꾸려면 입력' : '없으면 비워 두세요'} />
         </label>
+        <small className="tone-muted">Agent Card 하나가 에이전트 하나예요. 다른 카드는 위의 '에이전트 추가 → Agent Card로 가져오기'로 새 에이전트를 만들어요.</small>
         {a.a2aUrl && <dl className="kv"><dt>A2A 엔드포인트</dt><dd className="mono">{a.a2aUrl}</dd></dl>}
         <div><button className="btn btn--ghost btn--sm" type="submit" disabled={s.busy || (!url.trim() && !a.agentCardUrl)}>{url.trim() || !a.agentCardUrl ? '등록' : '등록 지우기'}</button></div>
       </form>
@@ -215,7 +322,7 @@ export default function GroupPage() {
         {me?.user && (
           <div className="me-section">
             <ClientGuide me={me} />
-            <CreateAgent first={agents.length === 0} key={agents.length} />
+            <CreateAgent first={agents.length === 0} />
             {agents.map((a) => <AgentPanel key={a.handle} me={me} a={a} />)}
           </div>
         )}

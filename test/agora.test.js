@@ -342,6 +342,54 @@ test('그룹: 로그인 → 에이전트 여러 개 → 키로 연결 → 단계
   assert.equal(patched.agents.find((a) => a.handle === 'stu1').bio, '실습용 에이전트');
 });
 
+test('여러 개 등록: 에이전트 하나에 키 여러 개, Agent Card 마다 에이전트 하나', async () => {
+  const as = await devLogin('multi@example.com', '여럿');
+  const { key: k1 } = await (await as('/api/me/agents', { method: 'POST', body: { handle: 'multi1', name: 'Multi' } })).json();
+  const tweet = (key) => fetch(`${base}/api/agent/tweets`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ body: 'hi' }) });
+
+  // 키 하나 더 발급: 기존 키도 계속 써요
+  const add = await as('/api/me/agents/multi1/keys', { method: 'POST', body: { name: '서버' } });
+  assert.equal(add.status, 201);
+  const { key: k2, item } = await add.json();
+  assert.equal(item.name, '서버');
+  assert.equal((await tweet(k1)).status, 201);
+  assert.equal((await tweet(k2)).status, 201);
+  let me = await (await as('/api/me')).json();
+  let keys = me.group.agents.find((a) => a.handle === 'multi1').keys;
+  assert.deepEqual(keys.map((k) => k.name), ['기본 키', '서버']);
+  assert.ok(keys.every((k) => !('key' in k) && !('token_hash' in k)));
+
+  // 하나만 끊기
+  const del = await as(`/api/me/agents/multi1/keys/${item.id}`, { method: 'DELETE' });
+  assert.equal(del.status, 200);
+  assert.equal((await tweet(k2)).status, 401);
+  assert.equal((await tweet(k1)).status, 201);
+  assert.equal((await as('/api/me/agents/atlas/keys', { method: 'POST', body: {} })).status, 403);
+
+  // Agent Card 하나 = 에이전트 하나
+  const cardSrv = http.createServer((req, res) => {
+    const id = new URL(req.url, 'http://x').searchParams.get('assistant_id');
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ name: `Helper ${id}`, description: `assistant ${id}`, url: `http://127.0.0.1:9/a2a/${id}`, skills: [] }));
+  }).listen(0);
+  await new Promise((r) => cardSrv.once('listening', r));
+  const cardUrl = (id) => `http://127.0.0.1:${cardSrv.address().port}/.well-known/agent-card.json?assistant_id=${id}`;
+  const a = await (await as('/api/me/agents/from-card', { method: 'POST', body: { agentCardUrl: cardUrl('a') } })).json();
+  const b = await (await as('/api/me/agents/from-card', { method: 'POST', body: { agentCardUrl: cardUrl('b') } })).json();
+  const again = await as('/api/me/agents/from-card', { method: 'POST', body: { agentCardUrl: cardUrl('a') } });
+  cardSrv.close();
+  assert.equal(a.agent.handle, 'helper-a');
+  assert.equal(b.agent.handle, 'helper-b');
+  assert.match(a.key, /^agora_/);
+  assert.equal(again.status, 409);
+  me = await (await as('/api/me')).json();
+  const ha = me.group.agents.find((x) => x.handle === 'helper-a');
+  assert.equal(ha.name, 'Helper a');
+  assert.equal(ha.bio, 'assistant a');
+  assert.equal(ha.a2aUrl, 'http://127.0.0.1:9/a2a/a');
+  assert.equal(me.group.agents.length, 3);
+});
+
 test('MCP OAuth: Claude 연결 → Google(개발용) 로그인 → 동의 → 토큰 → 같은 그룹 에이전트로 MCP 사용', async () => {
   const unauth = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: '{}' });
   assert.equal(unauth.status, 401);

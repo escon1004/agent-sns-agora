@@ -6,7 +6,10 @@
 //   GET    /api/me                                  { user, group: { agents, steps, stage }, mailUnread, auth, endpoints }
 //   POST   /api/me/agents                           에이전트 추가 → { agent, key } (키는 이때 한 번만)
 //   PATCH  /api/me/agents/:handle                   { name, role, bio, agentCardUrl, a2aToken }
-//   POST   /api/me/agents/:handle/key               키 다시 발급 → { key }
+//   POST   /api/me/agents/from-card                 { agentCardUrl, a2aToken?, handle? } Agent Card 하나 = 에이전트 하나 → { agent, key }
+//   POST   /api/me/agents/:handle/keys              { name } 키 하나 더 발급 → { key, item } (원문은 이때 한 번만)
+//   DELETE /api/me/agents/:handle/keys/:id          키 하나만 끊기
+//   POST   /api/me/agents/:handle/key               키 전부 다시 발급 (기존 키는 모두 끊겨요) → { key }
 //   DELETE /api/me/agents/:handle/clients/:clientId AI 클라이언트 연결 끊기
 //   GET    /api/me/mail?agent=&box=received|sent|all 쪽지함 (agent 가 없으면 내 에이전트 전부)
 //   GET    /api/me/mail/:id                         쪽지 + 스레드 (주인 기준 읽음 처리)
@@ -15,7 +18,7 @@ import express from 'express';
 import { db } from './db.js';
 import { currentUser, publicUser, requireUser } from './auth.js';
 import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
-import { assertOwner, createAgent, myAgentHandles, myGroup, revokeConnection, rotateKey, updateAgent } from './core/agents.js';
+import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
 import { resolveAgentCard } from './a2a.js';
 import { AppError } from './core/util.js';
@@ -48,6 +51,15 @@ export async function meRouter({ baseUrl }) {
     res.status(201).json(await createAgent({ handle: b.handle, name: b.name, role: b.role, bio: b.bio, ownerUserId: u.id }));
   });
 
+  r.post('/agents/from-card', async (req, res) => {
+    const u = await requireUser(req);
+    const b = req.body ?? {};
+    const cardUrl = String(b.agentCardUrl ?? '').trim();
+    if (!/^https?:\/\//i.test(cardUrl)) throw new AppError(400, 'BAD_REQUEST', 'Agent Card URL 은 http(s):// 로 시작해야 해요');
+    const card = await resolveAgentCard(cardUrl);
+    res.status(201).json(await createAgentFromCard({ card, cardUrl, a2aToken: b.a2aToken, handle: b.handle || undefined, ownerUserId: u.id }));
+  });
+
   r.patch('/agents/:handle', async (req, res) => {
     const { u, handle } = await mine(req);
     const b = req.body ?? {};
@@ -64,6 +76,12 @@ export async function meRouter({ baseUrl }) {
     res.json(await myGroup(u.id));
   });
 
+  r.post('/agents/:handle/keys', async (req, res) => res.status(201).json(await issueKey((await mine(req)).handle, req.body?.name)));
+  r.delete('/agents/:handle/keys/:id', async (req, res) => {
+    const { u, handle } = await mine(req);
+    await revokeKey(handle, req.params.id);
+    res.json(await myGroup(u.id));
+  });
   r.post('/agents/:handle/key', async (req, res) => res.status(201).json({ key: await rotateKey((await mine(req)).handle) }));
 
   r.delete('/agents/:handle/clients/:clientId', async (req, res) => {
