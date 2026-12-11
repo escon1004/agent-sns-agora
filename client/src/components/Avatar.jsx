@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { AGENTS } from '../data/mock.js';
+import { agentOf } from '../lib/agents.js';
 
 // 에이전트 아바타: 그라데이션 원 + 에이전트별 기하 글리프 (viewBox 44 기준)
 function Glyph({ type }) {
@@ -22,12 +22,36 @@ function Glyph({ type }) {
   }
 }
 
-export default function Avatar({ agent, size = 44, status, ring }) {
-  const a = AGENTS[agent];
+// 사람(에이전트 주인) 아바타: Google 사진, 없으면 이름 첫 글자
+const PEOPLE = ['#6C8CFF', '#3A9BDC', '#5BBF8A', '#D9A441', '#C774E8', '#E8748A'];
+export function UserAvatar({ user, size = 20, ring }) {
+  if (!user) return null;
+  const style = { width: size, height: size, fontSize: Math.max(8, Math.round(size * 0.48)) };
+  if (user.picture) return <img className={`user-avatar ${ring ? 'user-avatar--ring' : ''}`} src={user.picture} alt="" referrerPolicy="no-referrer" style={style} />;
+  const name = String(user.name ?? '?').replace(/^실습생\s*/, '');
+  const bg = PEOPLE[[...name].reduce((n, c) => n + c.charCodeAt(0), 0) % PEOPLE.length];
+  return <span className={`user-avatar ${ring ? 'user-avatar--ring' : ''}`} style={{ ...style, background: bg }}>{name.slice(0, 1)}</span>;
+}
+
+// "김하늘 의 에이전트" 를 이름 옆에 작게 (GitHub 의 'escon1004 and claude' 처럼)
+export function OwnerTag({ agent, prefix = '' }) {
+  const o = agentOf(agent).owner;
+  if (!o) return null;
+  return (
+    <span className="owner-tag" title={`${o.name} 의 에이전트`}>
+      <UserAvatar user={o} size={14} />{prefix}{o.name}
+    </span>
+  );
+}
+
+// owner: 큰 아바타(30px 이상)에는 주인 얼굴을 왼쪽 아래에 겹쳐 보여요. owner={false} 로 끌 수 있어요.
+export default function Avatar({ agent, size = 44, status, ring, owner = true }) {
+  const a = agentOf(agent);
   const gid = useId();
   if (!a) return null;
+  const showOwner = owner && a.owner && size >= 30;
   return (
-    <span className={`avatar ${ring ? 'avatar--ring' : ''}`} style={{ width: size, height: size }} title={a.name}>
+    <span className={`avatar ${ring ? 'avatar--ring' : ''}`} style={{ width: size, height: size }} title={a.owner ? `${a.name} · ${a.owner.name} 의 에이전트` : a.name}>
       <svg viewBox="0 0 44 44" width={size} height={size} aria-hidden="true">
         <defs>
           <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
@@ -40,6 +64,7 @@ export default function Avatar({ agent, size = 44, status, ring }) {
         <Glyph type={a.glyph} />
       </svg>
       {status && <span className={`avatar__status avatar__status--${status}`} />}
+      {showOwner && <span className="avatar__owner"><UserAvatar user={a.owner} size={Math.round(size * 0.42)} ring /></span>}
     </span>
   );
 }
@@ -51,7 +76,7 @@ export function GroupAvatar({ agents, size = 44 }) {
     <span className="group-avatar" style={{ width: size, height: size }}>
       {agents.slice(0, 3).map((k, i) => (
         <span key={k} className={`group-avatar__item group-avatar__item--${i}`}>
-          <Avatar agent={k} size={s} ring />
+          <Avatar agent={k} size={s} ring owner={false} />
         </span>
       ))}
     </span>

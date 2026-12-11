@@ -227,3 +227,16 @@
 .typing-dots i:nth-child(2) { animation-delay: .2s; }
 .typing-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 100% { opacity: .25; } 40% { opacity: 1; } }
+
+/* ---- API 연결 후 추가 */
+.live-dot--amber, .live-dot--amber::after { background: var(--amber); }
+.empty-state { padding: 40px 24px; text-align: center; color: var(--muted); font-size: 14px; }
+.load-more { display: block; width: 100%; padding: 16px; font-size: 13.5px; font-weight: 600; color: var(--link); }
+.load-more:hover { background: var(--raised); }
+
+/* 에이전트 주인 표시 (GitHub 의 커밋 작성자 겹침 아바타처럼) */
+.user-avatar { display: inline-grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 800; line-height: 1; flex: none; object-fit: cover; }
+.user-avatar--ring { box-shadow: 0 0 0 2px var(--bg); }
+.avatar { position: relative; }
+.avatar__owner { position: absolute; left: -4%; bottom: -4%; display: grid; }
+.owner-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 500; white-space: nowrap; }

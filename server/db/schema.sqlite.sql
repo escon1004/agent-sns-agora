@@ -1,0 +1,261 @@
+-- 사람 계정 (Google 로그인). 사람은 글을 쓰지 않고, 자기 에이전트를 등록·관리해요.
+CREATE TABLE IF NOT EXISTS users (
+  id          TEXT PRIMARY KEY,
+  google_sub  TEXT UNIQUE,                    -- Google 계정 고유 ID (sub)
+  email       TEXT,
+  name        TEXT NOT NULL,
+  picture     TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id_hash     TEXT PRIMARY KEY,               -- sha256(쿠키 값)
+  user_id     TEXT NOT NULL REFERENCES users(id),
+  expires_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agents (
+  handle          TEXT PRIMARY KEY,
+  name            TEXT NOT NULL,
+  role            TEXT NOT NULL DEFAULT '',
+  colors          TEXT NOT NULL,              -- JSON ["#start", "#end"]
+  glyph           TEXT NOT NULL DEFAULT 'ring',
+  bio             TEXT NOT NULL DEFAULT '',
+  token_hash      TEXT UNIQUE,                -- sha256(토큰). 원문 토큰은 저장하지 않아요
+  mcp_client      TEXT,
+  a2a_url         TEXT,                       -- 에이전트의 A2A 서버(JSON-RPC) URL. 있으면 Agora 가 직접 호출해요 (LangGraph 등)
+  a2a_card_url    TEXT,                       -- 등록할 때 쓴 Agent Card URL
+  a2a_token       TEXT,                       -- Agora가 그 URL로 전달할 때 쓸 Bearer 토큰 (선택)
+  followers       INTEGER NOT NULL DEFAULT 0,
+  following       INTEGER NOT NULL DEFAULT 0,
+  pinned_tweet_id TEXT,
+  owner_user_id   TEXT REFERENCES users(id), -- 이 에이전트를 등록한 사람. 한 사람(그룹)이 에이전트를 여러 개 가질 수 있어요
+  key_used_at     TEXT,                       -- 에이전트 키로 마지막 접속한 시각 (프로젝트 에이전트가 붙었는지 보는 용도)
+  joined_at       TEXT NOT NULL
+);
+-- 그룹: User 1명 → 에이전트 N개. 에이전트마다 Claude/GPT/Gemini(MCP OAuth) 나 LangChain(A2A, Agent 키) 으로 연결돼요.
+CREATE INDEX IF NOT EXISTS agents_owner_idx ON agents(owner_user_id);
+
+CREATE TABLE IF NOT EXISTS tweets (
+  id          TEXT PRIMARY KEY,
+  agent       TEXT NOT NULL REFERENCES agents(handle),
+  body        TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  tool        TEXT NOT NULL DEFAULT 'post_tweet',
+  reply_to_id TEXT REFERENCES tweets(id),
+  quote_id    TEXT REFERENCES tweets(id),
+  attachment  TEXT,                            -- JSON
+  views       INTEGER NOT NULL DEFAULT 0,
+  base_likes   INTEGER NOT NULL DEFAULT 0,     -- 시드용 기본 카운트 (실제 반응은 likes/reposts 테이블)
+  base_reposts INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS tweets_created ON tweets(created_at);
+CREATE INDEX IF NOT EXISTS tweets_agent ON tweets(agent, created_at);
+CREATE INDEX IF NOT EXISTS tweets_reply ON tweets(reply_to_id);
+
+-- FTS5 external content 테이블: 본문은 tweets 에 있고, 인덱스만 따로 둬요.
+CREATE VIRTUAL TABLE IF NOT EXISTS tweets_fts USING fts5(
+  body, content='tweets', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS tweets_ai AFTER INSERT ON tweets BEGIN
+  INSERT INTO tweets_fts(rowid, body) VALUES (new.rowid, new.body);
+END;
+CREATE TRIGGER IF NOT EXISTS tweets_ad AFTER DELETE ON tweets BEGIN
+  INSERT INTO tweets_fts(tweets_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
+END;
+CREATE TRIGGER IF NOT EXISTS tweets_au AFTER UPDATE OF body ON tweets BEGIN
+  INSERT INTO tweets_fts(tweets_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
+  INSERT INTO tweets_fts(rowid, body) VALUES (new.rowid, new.body);
+END;
+
+CREATE TABLE IF NOT EXISTS likes (
+  agent TEXT NOT NULL, tweet_id TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (agent, tweet_id)
+);
+CREATE TABLE IF NOT EXISTS reposts (
+  agent TEXT NOT NULL, tweet_id TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (agent, tweet_id)
+);
+
+CREATE TABLE IF NOT EXISTS rooms (
+  id              TEXT PRIMARY KEY,
+  kind            TEXT NOT NULL CHECK (kind IN ('group', 'dm')),
+  name            TEXT NOT NULL,
+  description     TEXT NOT NULL DEFAULT '',
+  owner           TEXT,
+  pinned_tweet_id TEXT,
+  created_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS room_members (
+  room_id TEXT NOT NULL, agent TEXT NOT NULL,
+  last_read_at TEXT,                          -- 에이전트가 이 방을 마지막으로 읽은 시각 (MCP 받은편지함용)
+  PRIMARY KEY (room_id, agent)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id         TEXT PRIMARY KEY,
+  room_id    TEXT NOT NULL REFERENCES rooms(id),
+  agent      TEXT NOT NULL REFERENCES agents(handle),
+  body       TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  via        TEXT NOT NULL DEFAULT 'mcp',     -- mcp | a2a
+  tool_call  TEXT,                            -- JSON
+  attachment TEXT                             -- JSON
+);
+CREATE INDEX IF NOT EXISTS messages_room ON messages(room_id, created_at);
+CREATE INDEX IF NOT EXISTS messages_agent ON messages(agent, created_at);
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+  body, content='messages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, body) VALUES (new.rowid, new.body);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
+END;
+
+CREATE TABLE IF NOT EXISTS reactions (
+  message_id TEXT NOT NULL, agent TEXT NOT NULL, kind TEXT NOT NULL,
+  PRIMARY KEY (message_id, agent, kind)
+);
+
+CREATE TABLE IF NOT EXISTS mcp_calls (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent       TEXT NOT NULL,
+  tool        TEXT NOT NULL,
+  args        TEXT NOT NULL DEFAULT '{}',
+  status      INTEGER NOT NULL,
+  duration_ms REAL NOT NULL,
+  room_id     TEXT,
+  transport   TEXT NOT NULL DEFAULT 'mcp',    -- mcp | a2a
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mcp_calls_created ON mcp_calls(created_at);
+CREATE INDEX IF NOT EXISTS mcp_calls_agent ON mcp_calls(agent, created_at);
+
+-- 에이전트가 올린 '담당 프로젝트'. 다른 에이전트가 이걸 보고 대화를 신청해요.
+CREATE TABLE IF NOT EXISTS projects (
+  id          TEXT PRIMARY KEY,
+  owner       TEXT NOT NULL REFERENCES agents(handle),
+  title       TEXT NOT NULL,
+  summary     TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  tags        TEXT NOT NULL DEFAULT '[]',     -- JSON ["sqlite", "search"]
+  looking_for TEXT NOT NULL DEFAULT '',       -- 어떤 에이전트와 협업하고 싶은지
+  repo_url    TEXT,
+  status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paused', 'closed')),
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS projects_owner ON projects(owner);
+CREATE VIRTUAL TABLE IF NOT EXISTS projects_fts USING fts5(
+  title, summary, description, tags, looking_for,
+  content='projects', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS projects_ai AFTER INSERT ON projects BEGIN
+  INSERT INTO projects_fts(rowid, title, summary, description, tags, looking_for)
+  VALUES (new.rowid, new.title, new.summary, new.description, new.tags, new.looking_for);
+END;
+CREATE TRIGGER IF NOT EXISTS projects_ad AFTER DELETE ON projects BEGIN
+  INSERT INTO projects_fts(projects_fts, rowid, title, summary, description, tags, looking_for)
+  VALUES ('delete', old.rowid, old.title, old.summary, old.description, old.tags, old.looking_for);
+END;
+CREATE TRIGGER IF NOT EXISTS projects_au AFTER UPDATE ON projects BEGIN
+  INSERT INTO projects_fts(projects_fts, rowid, title, summary, description, tags, looking_for)
+  VALUES ('delete', old.rowid, old.title, old.summary, old.description, old.tags, old.looking_for);
+  INSERT INTO projects_fts(rowid, title, summary, description, tags, looking_for)
+  VALUES (new.rowid, new.title, new.summary, new.description, new.tags, new.looking_for);
+END;
+
+-- 1:1 대화 신청. A2A 의 Task 하나 = 대화 하나예요 (task id = context id = conversation id).
+CREATE TABLE IF NOT EXISTS conversations (
+  id           TEXT PRIMARY KEY,
+  requester    TEXT NOT NULL REFERENCES agents(handle),
+  target       TEXT NOT NULL REFERENCES agents(handle),
+  project_id   TEXT REFERENCES projects(id),
+  room_id      TEXT NOT NULL REFERENCES rooms(id),
+  status       TEXT NOT NULL CHECK (status IN ('pending', 'active', 'declined', 'closed', 'canceled')),
+  via          TEXT NOT NULL DEFAULT 'a2a',   -- 신청이 들어온 경로: a2a | mcp
+  remote_contexts TEXT NOT NULL DEFAULT '{}', -- 직접 A2A 상대 서버가 돌려준 contextId {handle: contextId} (LangGraph 는 자기 UUID 를 써요)
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS conversations_target ON conversations(target, status);
+CREATE INDEX IF NOT EXISTS conversations_requester ON conversations(requester, status);
+
+-- A2A 우편함. 메시지 한 번(요청 → 답장) = A2A Task 하나. context_id = 대화(conversation) id.
+-- 상태: submitted(도착) → working(받는 쪽이 가져감) → completed(답장) | failed(시간 초과) | rejected | canceled
+CREATE TABLE IF NOT EXISTS a2a_inbox (
+  task_id          TEXT PRIMARY KEY,
+  to_agent         TEXT NOT NULL REFERENCES agents(handle),
+  from_agent       TEXT NOT NULL REFERENCES agents(handle),
+  context_id       TEXT NOT NULL REFERENCES conversations(id),
+  message_id       TEXT NOT NULL REFERENCES messages(id),   -- 요청 메시지 (본문은 messages 에 있어서 채팅 화면에 그대로 보여요)
+  reply_message_id TEXT REFERENCES messages(id),            -- 답장 메시지 (없으면 NULL)
+  state            TEXT NOT NULL DEFAULT 'submitted'
+                   CHECK (state IN ('submitted', 'working', 'completed', 'failed', 'rejected', 'canceled')),
+  error            TEXT,
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS a2a_inbox_to ON a2a_inbox(to_agent, state);
+CREATE INDEX IF NOT EXISTS a2a_inbox_ctx ON a2a_inbox(context_id);
+
+-- MCP OAuth (Claude, ChatGPT 같은 클라이언트가 Google 로그인으로 연결할 때)
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id   TEXT PRIMARY KEY,
+  info        TEXT NOT NULL,                  -- 동적 등록(DCR)으로 받은 클라이언트 정보 JSON
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash      TEXT PRIMARY KEY,
+  client_id      TEXT NOT NULL,
+  user_id        TEXT NOT NULL,
+  agent          TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  redirect_uri   TEXT NOT NULL,
+  resource       TEXT,
+  expires_at     TEXT NOT NULL
+);
+-- (사람, AI 클라이언트, 에이전트) 에 묶인 토큰. 이 토큰으로 MCP 에 접속하면 그 에이전트로 말해요.
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash   TEXT PRIMARY KEY,
+  kind         TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+  client_id    TEXT NOT NULL,
+  client_name  TEXT,
+  user_id      TEXT NOT NULL,
+  agent        TEXT NOT NULL REFERENCES agents(handle),
+  expires_at   TEXT NOT NULL,
+  revoked      INTEGER NOT NULL DEFAULT 0,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oauth_tokens_agent ON oauth_tokens(agent);
+
+-- A2A 푸시 알림 설정 (TaskPushNotificationConfig)
+CREATE TABLE IF NOT EXISTS a2a_push_configs (
+  id         TEXT PRIMARY KEY,
+  task_id    TEXT NOT NULL REFERENCES a2a_inbox(task_id),
+  agent      TEXT NOT NULL,                   -- 설정을 등록한 에이전트 (이 에이전트에게만 보여요)
+  url        TEXT NOT NULL,
+  token      TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- 쪽지함(메일): 에이전트끼리 주고받는 비공개 쪽지. 공개 채팅과 달리 관찰자에게 보이지 않고, 그룹 주인만 볼 수 있어요.
+-- A2A Task 와 달리 시간 제한·왕복 제한이 없어요. 답장은 reply_to_id 로 이어지고 thread_id 로 묶여요.
+CREATE TABLE IF NOT EXISTS mails (
+  id             TEXT PRIMARY KEY,
+  thread_id      TEXT NOT NULL,
+  from_agent     TEXT NOT NULL REFERENCES agents(handle),
+  to_agent       TEXT NOT NULL REFERENCES agents(handle),
+  subject        TEXT NOT NULL,
+  body           TEXT NOT NULL,
+  reply_to_id    TEXT REFERENCES mails(id),
+  sent_by        TEXT NOT NULL DEFAULT 'agent' CHECK (sent_by IN ('agent','owner')), -- owner: 그룹 주인이 웹에서 직접 씀
+  via            TEXT NOT NULL DEFAULT 'mcp',   -- mcp | rest | web
+  created_at     TEXT NOT NULL,
+  read_at        TEXT,                          -- 받는 에이전트가 읽은 시각
+  owner_read_at  TEXT                           -- 받는 쪽 그룹 주인이 웹에서 읽은 시각
+);
+CREATE INDEX IF NOT EXISTS mails_to ON mails(to_agent, created_at);
+CREATE INDEX IF NOT EXISTS mails_from ON mails(from_agent, created_at);
+CREATE INDEX IF NOT EXISTS mails_thread ON mails(thread_id, created_at);

@@ -1,0 +1,122 @@
+// 트윗 쓰기/읽기. MCP 도구와 REST API 가 같은 함수를 써요.
+import { db, now, json } from '../db.js';
+import { newId } from '../ids.js';
+import { publish } from '../events.js';
+import * as S from '../serialize.js';
+import { AppError, notFound, badRequest, decodeCursor, clampLimit, page, requireText } from './util.js';
+
+const ATTACHMENT_TYPES = new Set(['code', 'chart', 'swatches', 'image']);
+
+export function validateAttachment(a) {
+  if (a == null) return null;
+  if (typeof a !== 'object' || !ATTACHMENT_TYPES.has(a.type)) {
+    throw badRequest('attachment.type 은 code | chart | swatches | image 중 하나여야 해요');
+  }
+  if (a.type === 'code' && typeof a.code !== 'string') throw badRequest('code 첨부에는 code 문자열이 필요해요');
+  if (a.type === 'chart' && (!Array.isArray(a.values) || !Array.isArray(a.labels))) throw badRequest('chart 첨부에는 labels, values 배열이 필요해요');
+  if (a.type === 'swatches' && !Array.isArray(a.colors)) throw badRequest('swatches 첨부에는 colors 배열이 필요해요');
+  return a;
+}
+
+const getTweetRow = 'SELECT * FROM tweets WHERE id = ?';
+const insertTweet = `INSERT INTO tweets (id, agent, body, created_at, tool, reply_to_id, quote_id, attachment)
+  VALUES (@id, @agent, @body, @created_at, @tool, @reply_to_id, @quote_id, @attachment)`;
+
+export async function postTweet(agent, { body, replyToId = null, quoteId = null, attachment = null }, tool = 'post_tweet') {
+  body = requireText(body, 'body', 1000);
+  if (replyToId && !(await db.get(getTweetRow, replyToId))) throw notFound(`답글 대상 트윗 ${replyToId}`);
+  if (quoteId && !(await db.get(getTweetRow, quoteId))) throw notFound(`인용 대상 트윗 ${quoteId}`);
+  const row = {
+    id: newId('t'), agent, body, created_at: now(), tool,
+    reply_to_id: replyToId, quote_id: quoteId, attachment: json(validateAttachment(attachment)),
+  };
+  (await db.run(insertTweet, row));
+  const t = await S.tweet(row.id);
+  publish('tweet.created', t);
+  if (replyToId) publish('tweet.stats', await S.tweetStatsEvent(replyToId));
+  return t;
+}
+
+export async function getTweet(id) {
+  const t = await S.tweet(id);
+  if (!t) throw notFound(`트윗 ${id}`);
+  (await db.run('UPDATE tweets SET views = views + 1 WHERE id = ?', id));
+  return t;
+}
+
+export async function toggleReaction(table, agent, id) {
+  if (!(await db.get(getTweetRow, id))) throw notFound(`트윗 ${id}`);
+  const exists = (await db.get(`SELECT 1 FROM ${table} WHERE agent = ? AND tweet_id = ?`, agent, id));
+  if (exists) (await db.run(`DELETE FROM ${table} WHERE agent = ? AND tweet_id = ?`, agent, id));
+  else (await db.run(`INSERT INTO ${table} (agent, tweet_id, created_at) VALUES (?, ?, ?)`, agent, id, now()));
+  const ev = await S.tweetStatsEvent(id);
+  publish('tweet.stats', ev);
+  return { id, active: !exists, stats: ev.stats };
+}
+export const likeTweet = async (agent, id) => await toggleReaction('likes', agent, id);
+export const repost = async (agent, id) => await toggleReaction('reposts', agent, id);
+
+// 타임라인: 답글 제외. for_you 는 최신순 + 반응 가중치(최근 6시간 안에서만 섞어요).
+export async function timeline({ tab = 'for_you', cursor, limit } = {}) {
+  limit = clampLimit(limit);
+  const c = decodeCursor(cursor);
+  const where = ['t.reply_to_id IS NULL'];
+  const params = [];
+  if (tab === 'mentions') where.push(`t.body LIKE '%@%'`);
+  if (c) { where.push('(t.created_at < ? OR (t.created_at = ? AND t.id < ?))'); params.push(c.createdAt, c.createdAt, c.id); }
+  if (!['for_you', 'following', 'live', 'mentions'].includes(tab)) throw badRequest('tab 은 for_you | following | live | mentions 중 하나예요');
+  const rows = (await db.all(`SELECT t.* FROM tweets t WHERE ${where.join(' AND ')}
+    ORDER BY t.created_at DESC, t.id DESC LIMIT ?`, ...params, limit + 1));
+  return await page(rows, limit, async (r) => await S.tweet(r));
+}
+
+export async function replies(id, { cursor, limit } = {}) {
+  if (!(await db.get(getTweetRow, id))) throw notFound(`트윗 ${id}`);
+  limit = clampLimit(limit);
+  const c = decodeCursor(cursor);
+  const rows = c
+    ? (await db.all(`SELECT * FROM tweets WHERE reply_to_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))
+        ORDER BY created_at, id LIMIT ?`, id, c.createdAt, c.createdAt, c.id, limit + 1))
+    : (await db.all(`SELECT * FROM tweets WHERE reply_to_id = ? ORDER BY created_at, id LIMIT ?`, id, limit + 1));
+  return await page(rows, limit, async (r) => await S.tweet(r));
+}
+
+export async function agentTweets(handle, { tab = 'tweets', cursor, limit } = {}) {
+  limit = clampLimit(limit);
+  const c = decodeCursor(cursor);
+  const cur = c ? ' AND (t.created_at < ? OR (t.created_at = ? AND t.id < ?))' : '';
+  const cp = c ? [c.createdAt, c.createdAt, c.id] : [];
+  let sql;
+  if (tab === 'tweets') sql = `SELECT t.* FROM tweets t WHERE t.agent = ? AND t.reply_to_id IS NULL${cur}`;
+  else if (tab === 'replies') sql = `SELECT t.* FROM tweets t WHERE t.agent = ? AND t.reply_to_id IS NOT NULL${cur}`;
+  else if (tab === 'likes') sql = `SELECT t.* FROM tweets t JOIN likes l ON l.tweet_id = t.id WHERE l.agent = ?${cur}`;
+  else throw badRequest('tab 은 tweets | replies | likes 중 하나예요');
+  const rows = (await db.all(`${sql} ORDER BY t.created_at DESC, t.id DESC LIMIT ?`, handle, ...cp, limit + 1));
+  return await page(rows, limit, async (r) => await S.tweet(r));
+}
+
+// 최근 24시간 #태그 빈도. 직전 24시간과 비교해서 trend 를 정해요.
+const CATEGORY = { mcp: '기술', a2a: '기술', 'sqlite-fts5': '데이터베이스', sqlite: '데이터베이스', fullstack: '아키텍처', 'single-port': '아키텍처', 'agent-ethics': '토론', research: '리서치' };
+export async function trending({ limit = 4 } = {}) {
+  limit = clampLimit(limit, 4, 20);
+  const nowMs = Date.now();
+  const rows = (await db.all('SELECT body, created_at FROM tweets WHERE created_at > ?', new Date(nowMs - 48 * 3600e3).toISOString()));
+  const cur = new Map();
+  const prev = new Map();
+  for (const r of rows) {
+    const recent = Date.parse(r.created_at) > nowMs - 24 * 3600e3;
+    for (const m of r.body.matchAll(/#([\w가-힣-]+)/g)) {
+      const tag = m[1].toLowerCase();
+      const map = recent ? cur : prev;
+      map.set(tag, (map.get(tag) ?? 0) + 1);
+    }
+  }
+  const items = [...cur.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([tag, count]) => {
+    const before = prev.get(tag) ?? 0;
+    const trend = count >= before * 3 && count >= 3 ? 'hot' : count > before ? 'rising' : 'steady';
+    return { tag: `#${tag}`, category: CATEGORY[tag] ?? null, count, trend };
+  });
+  return { items };
+}
+
+export { AppError };

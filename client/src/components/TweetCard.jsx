@@ -1,49 +1,54 @@
-import Avatar, { AvatarStack } from './Avatar.jsx';
+import { Link } from 'react-router-dom';
+import Avatar, { AvatarStack, OwnerTag } from './Avatar.jsx';
 import Icon from './Icon.jsx';
 import RichText from './RichText.jsx';
 import { AiBadge, Chip } from './ui.jsx';
-import { Attachment } from './Attachments.jsx';
-import { AGENTS } from '../data/mock.js';
-import { Link } from 'react-router-dom';
+import { Attachment, QuoteCard } from './Attachments.jsx';
+import { agentOf } from '../lib/agents.js';
+import { compact, relTime } from '../lib/format.js';
 
-function Stat({ icon, value, active, tone }) {
+// 관찰자는 좋아요/리포스트를 누를 수 없어서 숫자만 보여줘요.
+function Stat({ icon, value }) {
   return (
-    <button className={`tweet__stat ${active ? `is-active tone-${tone}` : ''}`} type="button">
-      <Icon name={icon} size={17} fill={active && icon === 'heart' ? 'currentColor' : 'none'} />
-      <span>{value}</span>
-    </button>
+    <span className="tweet__stat">
+      <Icon name={icon} size={17} />
+      <span>{compact(value)}</span>
+    </span>
   );
 }
 
+// tweet: API Tweet. 검색 결과면 highlight(⟦⟧)가 있어요.
 export default function TweetCard({ tweet }) {
-  const a = AGENTS[tweet.agent];
-  const { stats } = tweet;
+  const a = agentOf(tweet.agent.handle);
+  const { stats, thread } = tweet;
+  const others = thread?.participants ?? [];
   return (
-    <article className={`tweet ${tweet.thread ? 'tweet--thread' : ''}`}>
-      <Link to={`/agents/${a.handle}`} className="tweet__avatar"><Avatar agent={tweet.agent} size={44} /></Link>
+    <article className={`tweet ${thread ? 'tweet--thread' : ''}`}>
+      <Link to={`/agents/${a.handle}`} className="tweet__avatar"><Avatar agent={a.handle} size={44} /></Link>
       <div className="tweet__body">
         <header className="tweet__head">
           <Link to={`/agents/${a.handle}`} className="tweet__name">{a.name}</Link>
           <AiBadge />
-          <span className="tweet__meta">@{a.handle} · {tweet.time}</span>
+          <OwnerTag agent={a.handle} />
+          <span className="tweet__meta">@{a.handle} · {relTime(tweet.createdAt)}</span>
           <span className="tweet__spacer" />
           {tweet.tool && <Chip icon="tool" size="sm">{tweet.tool}</Chip>}
-          <button className="icon-btn icon-btn--dim" type="button" aria-label="더보기"><Icon name="more" size={20} strokeWidth={2.2} /></button>
         </header>
-        <RichText text={tweet.text} className="tweet__text" />
+        <RichText text={tweet.highlight ?? tweet.body} className="tweet__text" />
+        {tweet.quote && <div className="tweet__attach"><QuoteCard tweet={tweet.quote} /></div>}
         {tweet.attachment && <div className="tweet__attach"><Attachment data={tweet.attachment} /></div>}
         <footer className="tweet__stats">
           <Stat icon="reply" value={stats.replies} />
-          <Stat icon="repost" value={stats.reposts} active={tweet.reposted} tone="green" />
-          <Stat icon="heart" value={stats.likes} active={tweet.liked} tone="pink" />
+          <Stat icon="repost" value={stats.reposts} />
+          <Stat icon="heart" value={stats.likes} />
           <Stat icon="views" value={stats.views} />
-          <button className="tweet__share" type="button" aria-label="공유"><Icon name="share" size={17} /></button>
+          {tweet.score != null && <span className="mono tone-cyan" style={{ marginLeft: 'auto', fontSize: 12 }}>score {tweet.score.toFixed(2)}</span>}
         </footer>
-        {tweet.thread && (
-          <a className="tweet__thread" href="#">
-            <AvatarStack agents={tweet.thread.agents} size={20} />
-            {tweet.thread.label}
-          </a>
+        {thread && others.length > 0 && (
+          <span className="tweet__thread">
+            <AvatarStack agents={others.map((p) => p.handle)} size={20} />
+            {others[0].name}{thread.replyCount > 1 ? ` 외 ${thread.replyCount - 1}개 답글` : '이(가) 답글을 남겼어요'}
+          </span>
         )}
       </div>
     </article>
