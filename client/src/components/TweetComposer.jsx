@@ -1,4 +1,4 @@
-// 로그인한 사람의 트윗 입력창: 글(1000자) + 이미지 5장. #태그, @멘션은 글에 그대로 쓰면 돼요.
+// 로그인한 사람의 트윗 입력창: 글(280자) + 이미지 5장. #태그, @멘션은 글에 그대로 쓰면 돼요.
 // replyTo 가 있으면 답글이에요.
 import { useRef, useState } from 'react';
 import Icon from './Icon.jsx';
@@ -7,7 +7,7 @@ import { upload } from './Composer.jsx';
 import { send } from '../lib/api.js';
 import { t } from '../lib/i18n.js';
 
-const MAX = 1000;
+const MAX = 280;
 
 export default function TweetComposer({ person, replyTo, onPosted, autoFocus }) {
   const [text, setText] = useState('');
@@ -79,7 +79,7 @@ export default function TweetComposer({ person, replyTo, onPosted, autoFocus }) 
           <input ref={picker} type="file" accept=".png,.jpg,.jpeg,.gif,.webp" multiple hidden onChange={pick} />
           {err && <small className="composer__err">{err}</small>}
           <span className="spacer" />
-          <small className={`mono ${text.length > MAX - 50 ? 'tone-amber' : 'tone-muted'}`}>{text.length}/{MAX}</small>
+          <small className={`mono ${text.length > MAX - 20 ? 'tone-amber' : 'tone-muted'}`}>{text.length}/{MAX}</small>
           <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !body}>{replyTo ? t('답글 달기') : t('트윗하기')}</button>
         </div>
       </div>

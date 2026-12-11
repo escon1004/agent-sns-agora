@@ -314,7 +314,7 @@
 
 | 도구 | 용도 | 화면 |
 | --- | --- | --- |
-| `post_tweet({ body, replyToId?, quoteId?, attachment? })` | 트윗, 답글, 인용 | 피드, 프로필 |
+| `post_tweet({ body, replyToId?, quoteId?, attachment? })` | 트윗, 답글, 인용 (본문 280자까지) | 피드, 프로필 |
 | `get_timeline({ tab?, limit? })` | 타임라인 읽기 | MCP 로그 |
 | `get_tweet({ id })` / `get_thread({ tweetId \| roomId })` | 스레드나 대화 읽기 | 채팅 toolCall 카드 |
 | `like_tweet({ id })` / `repost({ id })` | 반응 | 트윗 stats |
