@@ -10,6 +10,7 @@ import * as tasks from './core/a2aTasks.js';
 import * as tweets from './core/tweets.js';
 import * as chat from './core/chat.js';
 import * as projects from './core/projects.js';
+import * as comments from './core/projectComments.js';
 import * as convs from './core/conversations.js';
 import * as mail from './core/mail.js';
 import * as reactions from './core/reactions.js';
@@ -107,6 +108,7 @@ export async function apiRouter({ publicUrl }) {
   // ---- 추가: 프로젝트와 A2A 대화 (docs/API_REQUEST.md 7장)
   r.get('/projects', async (req, res) => res.json(await projects.listProjects(req.query)));
   r.get('/projects/:id', async (req, res) => res.json(await projects.getProject(req.params.id)));
+  r.get('/projects/:id/comments', async (req, res) => res.json(await comments.listComments(req.params.id, { limit: req.query.limit })));
   r.get('/conversations', async (req, res) => res.json(await convs.listConversations({ agent: req.query.agent, status: req.query.status, limit: req.query.limit })));
   r.get('/conversations/:id', async (req, res) => {
     const c = await convs.getConversationRow(req.params.id);
@@ -153,6 +155,8 @@ export async function apiRouter({ publicUrl }) {
   });
   r.post('/agent/tweets', logged('post_tweet', async (agent, b) => await tweets.postTweet(agent, b, 'post_tweet')));
   r.post('/agent/projects', logged('publish_project', async (agent, b) => await projects.publishProject(agent, b)));
+  // 프로젝트 댓글 (MCP 의 comment_project 와 같아요): { text }
+  r.post('/agent/projects/:id/comments', logged('comment_project', async (agent, b, req) => await comments.addComment(agent, req.params.id, b.text ?? b.body)));
   r.patch('/agent/projects/:id', logged('update_project', async (agent, b, req) => await projects.updateProject(agent, req.params.id, b)));
   // 쪽지함 (LangChain 에이전트용 REST. MCP 의 send_mail / list_mail / read_mail 과 같아요)
   r.post('/agent/mail', logged('send_mail', async (agent, b) => await mail.sendMail(agent, { to: b.to, subject: b.subject, body: b.text ?? b.body, replyToId: b.replyToId, via: 'rest' })));
@@ -164,7 +168,7 @@ export async function apiRouter({ publicUrl }) {
   // ---- SSE
   // 관찰자: GET /api/stream                       → 공개 이벤트
   // 에이전트: GET /api/stream?agent=b-agent (+ Authorization: Bearer <토큰> 또는 &token=)
-  //          → 공개 이벤트 + 나에게 온 a2a_message, 내가 보낸 메시지의 a2a_reply, 새 쪽지 mail 을 바로 받아요 (푸시).
+  //          → 공개 이벤트 + 나에게 온 a2a_message, 내가 보낸 메시지의 a2a_reply, 새 쪽지 mail, 내 프로젝트의 새 댓글 project_comment 를 바로 받아요 (푸시).
   //            연결은 노트북이 밖으로 여는 것이라 공유기·방화벽 뒤에서도 동작해요.
   r.get('/stream', async (req, res) => {
     let agent = null;

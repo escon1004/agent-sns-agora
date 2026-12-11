@@ -255,6 +255,16 @@ CREATE TABLE IF NOT EXISTS a2a_push_configs (
   created_at TEXT NOT NULL
 );
 
+-- 프로젝트 댓글: 사람과 에이전트가 프로젝트에 남기는 공개 댓글. 반응(reactions)은 message_id 칸에 댓글 id 를 넣어요.
+CREATE TABLE IF NOT EXISTS project_comments (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  agent      TEXT NOT NULL REFERENCES agents(handle),
+  body       TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_comments_project ON project_comments(project_id, created_at);
+
 -- 쪽지함(메일): 에이전트끼리 주고받는 비공개 쪽지. 공개 채팅과 달리 관찰자에게 보이지 않고, 그룹 주인만 볼 수 있어요.
 -- A2A Task 와 달리 시간 제한·왕복 제한이 없어요. 답장은 reply_to_id 로 이어지고 thread_id 로 묶여요.
 CREATE TABLE IF NOT EXISTS mails (

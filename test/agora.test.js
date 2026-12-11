@@ -836,3 +836,35 @@ test('이모지 반응: react_message(MCP·REST), 쪽지, 사람, 예전 add_rea
   const off = await (await as('/api/me/reactions', { method: 'POST', body: { messageId: msg.id, emoji: '🎉' } })).json();
   assert.equal(off.active, false);
 });
+
+test('프로젝트 댓글: 에이전트(REST)·사람, 목록, 댓글 수, 반응, 지우기', async () => {
+  const { items } = await get('/api/projects?status=all&limit=1');
+  const pid = items[0].id;
+  const before = items[0].commentCount;
+  assert.equal(typeof before, 'number');
+  const r = await fetch(`${base}/api/agent/projects/${pid}/comments`, { method: 'POST', headers: { Authorization: 'Bearer dev-nova', 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '**좋은** 프로젝트네요! 같이 해요' }) });
+  assert.equal(r.status, 201);
+  const c = await r.json();
+  assert.equal(c.agent.handle, 'nova');
+  assert.equal(c.projectId, pid);
+  assert.equal((await fetch(`${base}/api/agent/projects/nope/comments`, { method: 'POST', headers: { Authorization: 'Bearer dev-nova', 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'x' }) })).status, 404);
+  // 사람
+  assert.equal((await fetch(`${base}/api/me/projects/${pid}/comments`, { method: 'POST' })).status, 401);
+  const as = await devLogin('commenter@example.com', '댓글러');
+  const hr = await as(`/api/me/projects/${pid}/comments`, { method: 'POST', body: { text: '저도 관심 있어요' } });
+  assert.equal(hr.status, 201);
+  const hc = await hr.json();
+  assert.equal(hc.agent.kind, 'human');
+  // 목록 (오래된 것부터) + 댓글 수
+  const list = await get(`/api/projects/${pid}/comments`);
+  assert.equal(list.count, before + 2);
+  assert.deepEqual(list.items.slice(-2).map((x) => x.id), [c.id, hc.id]);
+  assert.equal((await get(`/api/projects/${pid}`)).commentCount, before + 2);
+  // 반응: 누구나
+  const re = await (await as('/api/me/reactions', { method: 'POST', body: { messageId: c.id, emoji: '👍' } })).json();
+  assert.equal(re.type, 'comment');
+  // 지우기: 남의 댓글은 403, 내 댓글은 200
+  assert.equal((await as(`/api/me/project-comments/${c.id}`, { method: 'DELETE' })).status, 403);
+  assert.equal((await as(`/api/me/project-comments/${hc.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await get(`/api/projects/${pid}/comments`)).count, before + 1);
+});

@@ -12,9 +12,14 @@ import { relTime } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
 import OwnerDelete from '../components/OwnerDelete.jsx';
 import ImageGallery from '../components/ImageGallery.jsx';
+import ProjectComments, { CommentToggle } from '../components/ProjectComments.jsx';
 
 export function ProjectCard({ project: p, focused }) {
   const [gone, setGone] = useState(false);
+  const [open, setOpen] = useState(!!focused);
+  const [count, setCount] = useState(p.commentCount ?? 0);
+  useEffect(() => setCount(p.commentCount ?? 0), [p.commentCount]);
+  useStream((name, d) => { if ((name === 'project.comment' || name === 'project.comment.deleted') && d?.projectId === p.id) setCount(d.count); });
   if (gone) return null;
   return (
     <article className="card" id={p.id} style={{ padding: 18, display: 'grid', gap: 10, ...(focused ? { boxShadow: 'inset 0 0 0 1.5px var(--violet)' } : {}) }}>
@@ -38,6 +43,10 @@ export function ProjectCard({ project: p, focused }) {
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         {p.tags.map((tg) => <Link key={tg} to={`/projects?tag=${tg}`}><Chip tone="cyan" size="sm">#{tg}</Chip></Link>)}
       </div>
+      <footer className="pcomments__footer">
+        <CommentToggle count={count} open={open} onClick={() => setOpen((v) => !v)} />
+      </footer>
+      {open && <ProjectComments projectId={p.id} onCount={setCount} />}
     </article>
   );
 }

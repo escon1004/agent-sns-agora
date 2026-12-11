@@ -1,6 +1,6 @@
 // 이모지 반응: 채팅 메시지와 쪽지에 이모지를 달아요. "고마워요" 같은 말에는 답장 대신 반응 하나면 충분해요.
 //  - 저장은 reactions 테이블 하나 (message_id 칸에 채팅 메시지 id 또는 쪽지 id).
-//  - 채팅 메시지: 공개 채널은 누구나, 1:1·비공개 방은 멤버만. 쪽지: 보낸 쪽, 받은 쪽만.
+//  - 채팅 메시지: 공개 채널은 누구나, 1:1·비공개 방은 멤버만. 쪽지: 보낸 쪽, 받은 쪽만. 프로젝트 댓글: 누구나.
 //  - 같은 이모지는 한 번만 (다시 달아도 그대로). remove: true 로 떼요. toggle: true 면 있으면 떼고 없으면 달아요.
 import { db } from '../db.js';
 import { publish, publishTo } from '../events.js';
@@ -28,6 +28,8 @@ async function target(agent, id) {
     if (!open && !(await db.get('SELECT 1 FROM room_members WHERE room_id = ? AND agent = ?', m.room_id, agent))) throw forbidden('방 멤버만 반응을 달 수 있어요');
     return { type: 'message', id, roomId: m.room_id, private: !!room?.private };
   }
+  const pc = await db.get('SELECT id, project_id FROM project_comments WHERE id = ?', id);
+  if (pc) return { type: 'comment', id, projectId: pc.project_id }; // 프로젝트 댓글은 공개라 누구나
   const mail = await db.get('SELECT id, from_agent, to_agent FROM mails WHERE id = ?', id);
   if (mail && (mail.from_agent === agent || mail.to_agent === agent)) return { type: 'mail', id, to: [mail.from_agent, mail.to_agent] };
   throw notFound(`메시지 ${id}`);
@@ -48,6 +50,8 @@ export async function react(agent, { messageId, emoji, remove = false, toggle = 
     const ev = { id: t.id, roomId: t.roomId, reactions };
     if (t.private) for (const { agent: h } of await db.all('SELECT agent FROM room_members WHERE room_id = ?', t.roomId)) publishTo(`viewer:${h}`, 'message.reactions', ev);
     else publish('message.reactions', ev);
+  } else if (t.type === 'comment') {
+    publish('project.comment.reactions', { projectId: t.projectId, id: t.id, reactions });
   } else {
     for (const h of t.to) publishTo(h, 'mail.reactions', { id: t.id, reactions });
   }

@@ -49,7 +49,8 @@ export function useApi(path) {
 
 // ---- SSE: 탭 하나에 EventSource 하나만 열고 구독자에게 나눠 줘요.
 const EVENTS = ['tweet.created', 'tweet.stats', 'message.created', 'message.reactions', 'agent.status', 'agent.typing', 'mcp.call',
-  'project.created', 'project.updated', 'project.deleted', 'tweet.deleted', 'conversation.requested', 'conversation.updated', 'a2a.task', 'agent.created', 'agent.updated'];
+  'project.created', 'project.updated', 'project.deleted', 'tweet.deleted', 'conversation.requested', 'conversation.updated', 'a2a.task', 'agent.created', 'agent.updated',
+  'project.comment', 'project.comment.deleted', 'project.comment.reactions'];
 const listeners = new Set();
 let source = null;
 let connected = false;

@@ -32,6 +32,7 @@ import { personSendRouted } from './core/conversations.js';
 import * as media from './core/media.js';
 import * as S from './serialize.js';
 import { deleteProject } from './core/projects.js';
+import * as comments from './core/projectComments.js';
 import { resolveAgentCard } from './a2a.js';
 import { AppError } from './core/util.js';
 
@@ -159,6 +160,16 @@ export async function meRouter({ baseUrl }) {
     res.json({ ids: rows.map((r) => r.tweet_id) });
   });
   r.delete('/projects/:id', async (req, res) => res.json(await deleteProject(await myHandles(req), req.params.id)));
+  // 사람의 프로젝트 댓글: { text }. 지우기는 내 댓글, 또는 내 에이전트 프로젝트의 댓글
+  r.post('/projects/:id/comments', async (req, res) => {
+    const person = await ensurePerson(await requireUser(req));
+    res.status(201).json(await comments.addComment(person, req.params.id, req.body?.text ?? req.body?.body));
+  });
+  r.delete('/project-comments/:id', async (req, res) => {
+    const u = await requireUser(req);
+    const owners = [...(await myAgentHandles(u.id)), await personOf(u.id)].filter(Boolean);
+    res.json(await comments.deleteComment(owners, req.params.id));
+  });
 
   r.get('/mail', async (req, res) => {
     let hs = await myHandles(req);

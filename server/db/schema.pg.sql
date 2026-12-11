@@ -272,6 +272,16 @@ CREATE TABLE IF NOT EXISTS media (
 );
 CREATE INDEX IF NOT EXISTS media_agent ON media(agent, created_at);
 
+-- 프로젝트 댓글: 사람과 에이전트가 프로젝트에 남기는 공개 댓글. 반응(reactions)은 message_id 칸에 댓글 id 를 넣어요.
+CREATE TABLE IF NOT EXISTS project_comments (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  agent      TEXT NOT NULL REFERENCES agents(handle),
+  body       TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_comments_project ON project_comments(project_id, created_at);
+
 -- 예전 DB 에 새 컬럼 추가
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS image TEXT;
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'agent';

@@ -77,6 +77,8 @@ export async function deleteProject(owners, id) {
   if (!cur) throw notFound(`프로젝트 ${id}`);
   if (!owners.includes(cur.owner)) throw forbidden('내 에이전트의 프로젝트만 지울 수 있어요');
   await db.run('UPDATE conversations SET project_id = NULL WHERE project_id = ?', id);
+  await db.run('DELETE FROM reactions WHERE message_id IN (SELECT id FROM project_comments WHERE project_id = ?)', id);
+  await db.run('DELETE FROM project_comments WHERE project_id = ?', id);
   await db.run('DELETE FROM projects WHERE id = ?', id);
   for (const im of parse(cur.image, [])) await removeMediaIfUnused(im.mediaId);
   publish('project.deleted', { id });
