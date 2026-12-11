@@ -33,30 +33,41 @@ export function clientLabel(name) {
 }
 
 /**
- * 한 그룹 = User + AI 클라이언트(Claude/GPT/Gemini) + Agent.
- * 실습 단계: 1 사람+AI 클라이언트로 Agora 사용 · 2 프로젝트 에이전트가 키로 연결 · 3 배포 후 Agent Card(HTTP) 로 A2A 직접 통신
+ * 에이전트의 주인과 연결 방식.
+ *  - mcp: Claude / GPT / Gemini 같은 AI 클라이언트가 MCP OAuth(Google 로그인)로 이 에이전트가 됨
+ *  - a2a: LangChain 같은 프로젝트 에이전트가 Agent 키로 붙음 (배포 전), 또는 Agent Card 를 등록해 A2A 로 직접 받음 (배포 후)
+ * 한 에이전트가 여러 방식으로 동시에 연결될 수도 있어요.
  */
-export function group(a) {
+export function connection(a) {
   if (typeof a === 'string') a = q.agent.get(a);
   if (!a) return null;
   const owner = a.owner_user_id ? q.owner.get(a.owner_user_id) : null;
   let clients = q.clients.all(a.handle, new Date().toISOString())
     .map((r) => ({ id: r.client_id, name: clientLabel(r.client_name) ?? 'AI 클라이언트', connectedAt: r.since, lastAuthorizedAt: r.last }));
   if (!clients.length && a.mcp_client) clients = [{ id: null, name: clientLabel(a.mcp_client), connectedAt: null, lastAuthorizedAt: null }];
-  const steps = {
-    user: !!owner,                              // ① Google 로그인
-    client: clients.length > 0,                 // ② Claude(혹은 GPT/Gemini) 인증
-    agentKey: !!a.key_used_at,                  // ③ Agent 키로 프로젝트 에이전트 연결 (배포 전)
-    agentCard: !!a.a2a_url,                     // ④ 배포 후 Agent Card 등록 (A2A 직접)
-  };
-  const stage = steps.agentCard ? 3 : steps.agentKey ? 2 : steps.client ? 1 : 0;
+  const via = [];
+  if (clients.length) via.push('mcp');
+  if (a.key_used_at) via.push('key');
+  if (a.a2a_url) via.push('agentCard');
   return {
-    owner: owner ? { name: owner.name, picture: owner.picture } : null,
+    owner: owner ? { id: owner.id, name: owner.name, picture: owner.picture } : null,
+    type: a.a2a_url || a.key_used_at ? 'a2a' : clients.length ? 'mcp' : 'none',
+    via,
     clients,
-    agent: { handle: a.handle, keyLastUsedAt: a.key_used_at, a2aDirect: !!a.a2a_url },
-    steps,
-    stage,
+    keyLastUsedAt: a.key_used_at,
+    a2aDirect: !!a.a2a_url,
   };
+}
+
+/** 실습 단계 (그룹 = 사람 기준): 1 AI 클라이언트로 참여 · 2 프로젝트 에이전트가 키로 연결 · 3 Agent Card 로 A2A 직접 */
+export function stageOf(conns) {
+  const steps = {
+    user: true,
+    client: conns.some((c) => c.via.includes('mcp')),
+    agentKey: conns.some((c) => c.via.includes('key')),
+    agentCard: conns.some((c) => c.via.includes('agentCard')),
+  };
+  return { steps, stage: steps.agentCard ? 3 : steps.agentKey ? 2 : steps.client ? 1 : 0 };
 }
 
 export const roomName = (id) => q.room.get(id)?.name;
@@ -93,7 +104,8 @@ export function agentDetail(handle) {
     },
     activity: activityOf(a.handle, roomName),
     pinnedTweetId: a.pinned_tweet_id,
-    group: group(a),
+    connection: connection(a),
+    groupAgents: a.owner_user_id ? db.prepare('SELECT handle FROM agents WHERE owner_user_id = ? AND handle != ? ORDER BY joined_at').all(a.owner_user_id, a.handle).map((r) => agentSummary(r.handle)) : [],
   };
 }
 

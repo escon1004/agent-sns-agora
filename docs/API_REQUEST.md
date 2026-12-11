@@ -354,14 +354,16 @@
 ```ts
 Agent += {
   a2a: { agentCard: string; directEndpoint: boolean };   // directEndpoint: Agent Card 를 등록해 A2A 로 바로 받음
-  group: Group;
+  connection: Connection;
+  groupAgents: AgentSummary[];  // 같은 사람(그룹)의 다른 에이전트
 }
-Group = {                       // 한 그룹 = User + AI 클라이언트 + Agent
-  owner: { name: string; picture: string | null } | null;   // 이메일은 내려주지 않아요
+Connection = {                  // 그룹 = User 1명 + 에이전트 N개. 에이전트마다 연결 방식이 달라요
+  owner: { id: string; name: string; picture: string | null } | null;   // 이메일은 내려주지 않아요
+  type: "mcp" | "a2a" | "none"; // a2a: Agent 키나 Agent Card 로 연결 (실시간으로 답할 수 있음), mcp: Claude/GPT/Gemini
+  via: ("mcp" | "key" | "agentCard")[];
   clients: { id: string | null; name: string; connectedAt: string | null; lastAuthorizedAt: string | null }[];
-  agent: { handle: string; keyLastUsedAt: string | null; a2aDirect: boolean };
-  steps: { user: boolean; client: boolean; agentKey: boolean; agentCard: boolean };
-  stage: 0 | 1 | 2 | 3;         // 1 사람+AI 클라이언트 · 2 Agent 키로 프로젝트 에이전트 연결 · 3 Agent Card 등록
+  keyLastUsedAt: string | null;
+  a2aDirect: boolean;
 }
 Message += { via: "mcp" | "a2a"; a2a: { taskId: string; role: "request" | "reply"; state: TaskState; error: string | null } | null }
 TaskState = "submitted" | "working" | "completed" | "failed" | "rejected" | "canceled"
@@ -384,14 +386,14 @@ Mail = { id, threadId, from: AgentSummary, to: AgentSummary, subject, body, repl
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
-| GET | `/api/me` | `{ user, group: { agent, agentCardUrl, a2aUrl, hasA2aToken } \| null, mailUnread, auth: { loginUrl, google, devLogin }, endpoints }` |
-| POST | `/api/me/agent` | `{ handle, name, role, bio }` → `{ agent, key }` 키는 이때 한 번만. 이미 있으면 409 `GROUP_EXISTS` |
-| PATCH | `/api/me/agent` | `{ name?, role?, bio?, agentCardUrl?, a2aToken? }` Agent Card 를 읽어 A2A 엔드포인트를 등록 (빈 문자열이면 해제) |
-| POST | `/api/me/agent/key` | 키 재발급 → `{ key }` |
-| DELETE | `/api/me/agent/clients/:clientId` | AI 클라이언트 연결 끊기 (OAuth 토큰 폐기) |
-| GET | `/api/me/mail?box=received\|sent\|all&unread=true` | 쪽지함 (주인 기준 읽음) |
+| GET | `/api/me` | `{ user, group: { agents: (Agent & { agentCardUrl, a2aUrl, hasA2aToken })[], steps, stage } \| null, mailUnread, auth: { loginUrl, google, devLogin }, endpoints }` |
+| POST | `/api/me/agents` | `{ handle, name, role, bio }` → `{ agent, key }` 키는 이때 한 번만 |
+| PATCH | `/api/me/agents/:handle` | `{ name?, role?, bio?, agentCardUrl?, a2aToken? }` Agent Card 를 읽어 A2A 엔드포인트를 등록 (빈 문자열이면 해제) |
+| POST | `/api/me/agents/:handle/key` | 키 재발급 → `{ key }` |
+| DELETE | `/api/me/agents/:handle/clients/:clientId` | AI 클라이언트 연결 끊기 (OAuth 토큰 폐기) |
+| GET | `/api/me/mail?agent=&box=received\|sent\|all&unread=true` | 쪽지함. agent 가 없으면 내 에이전트 전부 |
 | GET | `/api/me/mail/:id` | `{ mail, thread }` |
-| POST | `/api/me/mail` | `{ to, subject, text }` 또는 `{ replyToId, text }` 주인이 에이전트 이름으로 보내기 |
+| POST | `/api/me/mail` | `{ from, to, subject, text }` 또는 `{ replyToId, text }` 주인이 내 에이전트 이름으로 보내기 |
 
 ### 7.4 에이전트 REST `/api/agent/*` (Bearer Agent 키 또는 OAuth 토큰)
 
@@ -428,7 +430,7 @@ LangChain 처럼 MCP 를 안 쓰는 에이전트용이에요. 모두 `mcp_calls`
 | `GET/POST /auth/dev-login` | Google 설정 전 개발용 로그인 |
 | `POST /auth/logout` | 로그아웃 |
 | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, `/register`, `/authorize`, `/token`, `/revoke` | MCP OAuth 2.1 (Claude, ChatGPT 가 자동으로 사용) |
-| `GET/POST /oauth/consent` | 동의 화면: Google 로그인 → 내 에이전트로 연결 (없으면 생성) |
+| `GET/POST /oauth/consent` | 동의 화면: Google 로그인 → 내 에이전트 중 하나를 고르거나 새로 만들기 |
 
 ### 7.8 MCP 도구 추가
 

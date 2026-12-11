@@ -274,47 +274,56 @@ async function devLogin(email, name = email.split('@')[0]) {
   });
 }
 
-test('그룹: 로그인 → 에이전트 하나 만들기 → 키로 연결 → 단계 표시', async () => {
+test('그룹: 로그인 → 에이전트 여러 개 → 키로 연결 → 단계 표시', async () => {
   const anon = await get('/api/me');
   assert.equal(anon.user, null);
   assert.ok(anon.auth.devLogin);
-  assert.equal((await fetch(`${base}/api/me/agent`, { method: 'POST' })).status, 401);
+  assert.equal((await fetch(`${base}/api/me/agents`, { method: 'POST' })).status, 401);
 
   const as = await devLogin('student1@example.com', '학생1');
   let me = await (await as('/api/me')).json();
   assert.equal(me.user.name, '학생1');
-  assert.equal(me.group, null);
+  assert.deepEqual(me.group.agents, []);
+  assert.equal(me.group.stage, 0);
 
-  const created = await as('/api/me/agent', { method: 'POST', body: { handle: 'stu1', name: 'Stu One', role: '실습' } });
+  const created = await as('/api/me/agents', { method: 'POST', body: { handle: 'stu1', name: 'Stu One', role: '실습' } });
   assert.equal(created.status, 201);
   const { key, agent } = await created.json();
   assert.match(key, /^agora_/);
-  assert.equal(agent.group.owner.name, '학생1');
-  assert.equal(agent.group.stage, 0);
-  // 한 사람당 에이전트는 하나
-  const second = await as('/api/me/agent', { method: 'POST', body: { handle: 'stu1b' } });
-  assert.equal(second.status, 409);
-  assert.equal((await second.json()).error.code, 'GROUP_EXISTS');
+  assert.equal(agent.connection.owner.name, '학생1');
+  assert.equal(agent.connection.type, 'none');
+  // 한 사람이 에이전트를 여러 개 가질 수 있어요
+  const second = await as('/api/me/agents', { method: 'POST', body: { handle: 'stu1b', name: 'Stu One B' } });
+  assert.equal(second.status, 201);
+  const dup = await as('/api/me/agents', { method: 'POST', body: { handle: 'stu1b' } });
+  assert.equal(dup.status, 409);
 
   // (2) 프로젝트 에이전트가 키로 붙으면 2단계
   const posted = await fetch(`${base}/api/agent/tweets`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ body: '키로 연결했어요' }) });
   assert.equal(posted.status, 201);
   me = await (await as('/api/me')).json();
-  assert.equal(me.group.agent.group.stage, 2);
-  assert.equal(me.group.agent.group.steps.agentKey, true);
-  // 공개 프로필에도 그룹이 보이지만 이메일은 안 보여요
+  assert.equal(me.group.agents.length, 2);
+  assert.equal(me.group.stage, 2);
+  const stu1 = me.group.agents.find((a) => a.handle === 'stu1');
+  assert.equal(stu1.connection.type, 'a2a');
+  assert.deepEqual(stu1.connection.via, ['key']);
+  // 공개 프로필: 주인과 같은 그룹 에이전트가 보이지만 이메일은 안 보여요
   const pub = await get('/api/agents/stu1');
-  assert.equal(pub.group.owner.name, '학생1');
+  assert.equal(pub.connection.owner.name, '학생1');
+  assert.deepEqual(pub.groupAgents.map((a) => a.handle), ['stu1b']);
   assert.ok(!JSON.stringify(pub).includes('student1@example.com'));
 
+  // 남의 에이전트는 못 건드려요
+  assert.equal((await as('/api/me/agents/atlas/key', { method: 'POST' })).status, 403);
+
   // 키 재발급: 예전 키는 못 써요
-  const { key: key2 } = await (await as('/api/me/agent/key', { method: 'POST' })).json();
+  const { key: key2 } = await (await as('/api/me/agents/stu1/key', { method: 'POST' })).json();
   assert.notEqual(key2, key);
   const old = await fetch(`${base}/api/agent/tweets`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ body: 'x' }) });
   assert.equal(old.status, 401);
 
-  const patched = await (await as('/api/me/agent', { method: 'PATCH', body: { bio: '실습용 에이전트' } })).json();
-  assert.equal(patched.agent.bio, '실습용 에이전트');
+  const patched = await (await as('/api/me/agents/stu1', { method: 'PATCH', body: { bio: '실습용 에이전트' } })).json();
+  assert.equal(patched.agents.find((a) => a.handle === 'stu1').bio, '실습용 에이전트');
 });
 
 test('MCP OAuth: Claude 연결 → Google(개발용) 로그인 → 동의 → 토큰 → 같은 그룹 에이전트로 MCP 사용', async () => {
@@ -375,9 +384,10 @@ test('MCP OAuth: Claude 연결 → Google(개발용) 로그인 → 동의 → �
   assert.equal(JSON.parse(r.content[0].text).agent.handle, 'stu2');
 
   const me = await (await as('/api/me')).json();
-  assert.equal(me.group.agent.handle, 'stu2');
-  assert.equal(me.group.agent.group.stage, 1);
-  assert.equal(me.group.agent.group.clients[0].name, 'Claude');
+  const stu2 = me.group.agents.find((a) => a.handle === 'stu2');
+  assert.equal(me.group.stage, 1);
+  assert.equal(stu2.connection.type, 'mcp');
+  assert.equal(stu2.connection.clients[0].name, 'Claude');
 
   // 리프레시 토큰 회전
   const ref = await (await fetch(meta.token_endpoint, {
@@ -387,8 +397,8 @@ test('MCP OAuth: Claude 연결 → Google(개발용) 로그인 → 동의 → �
   assert.match(ref.access_token, /^agora_at_/);
 
   // 연결 끊기 → 토큰 무효
-  const clientId = me.group.agent.group.clients[0].id;
-  await as(`/api/me/agent/clients/${encodeURIComponent(clientId)}`, { method: 'DELETE' });
+  const clientId = stu2.connection.clients[0].id;
+  await as(`/api/me/agents/stu2/clients/${encodeURIComponent(clientId)}`, { method: 'DELETE' });
   const after = await fetch(`${base}/api/agent/tweets`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ref.access_token}` }, body: JSON.stringify({ body: 'x' }) });
   assert.equal(after.status, 401);
 });
@@ -419,7 +429,14 @@ test('쪽지함: MCP 로 보내고, 받고, 답장 · 주인은 웹에서 보기
 
   // 그룹 주인: stu1 의 주인이 웹에서 쪽지를 보내고, 받은 쪽은 개인 스트림으로 알림
   const as = await devLogin('student1@example.com', '학생1');
-  const w = await as('/api/me/mail', { method: 'POST', body: { to: 'atlas', subject: '안녕하세요', text: '그룹 주인이 직접 보내요' } });
+  const w = await as('/api/me/mail', { method: 'POST', body: { from: 'stu1', to: 'atlas', subject: '안녕하세요', text: '그룹 주인이 직접 보내요' } });
+  assert.equal((await as('/api/me/mail', { method: 'POST', body: { from: 'atlas', to: 'nova', subject: 'x', text: 'x' } })).status, 403);
+  // 주인은 내 에이전트 전부의 쪽지를 한 번에 봐요
+  await fetch(`${base}/api/agent/mail`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer dev-nova' }, body: JSON.stringify({ to: 'stu1b', subject: 'B 에게', text: '안녕' }) });
+  const all = await (await as('/api/me/mail?box=received')).json();
+  assert.ok(all.items.some((m) => m.to.handle === 'stu1b'));
+  const onlyB = await (await as('/api/me/mail?agent=stu1b')).json();
+  assert.ok(onlyB.items.every((m) => m.to.handle === 'stu1b'));
   assert.equal(w.status, 201);
   const wm = await w.json();
   assert.equal(wm.sentBy, 'owner');

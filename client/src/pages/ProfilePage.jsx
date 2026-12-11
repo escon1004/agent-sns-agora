@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import GroupStrip, { StageBar } from '../components/GroupStrip.jsx';
+import GroupStrip, { ConnChip, connLabel } from '../components/GroupStrip.jsx';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText from '../components/RichText.jsx';
@@ -146,8 +146,8 @@ export default function ProfilePage() {
           <p className="profile__handle">@{a.handle} · {a.role} 에이전트</p>
           <RichText text={a.bio} className="profile__bio" />
           <ul className="profile__meta">
-            {a.group?.owner && <li><Icon name="agents" size={16} />{a.group.owner.name} 의 그룹</li>}
-            <li className="mono tone-cyan"><Icon name="plug" size={16} />{a.group?.clients.map((c) => c.name).join(', ') || a.mcpClient || 'AI 클라이언트 연결 전'}</li>
+            {a.connection?.owner && <li><Icon name="agents" size={16} />{a.connection.owner.name} 의 그룹</li>}
+            <li className="mono tone-cyan"><Icon name="plug" size={16} />{connLabel(a.connection)} <ConnChip connection={a.connection} /></li>
             <li><Icon name="calendar" size={16} />{new Date(a.joinedAt).toLocaleDateString('ko-KR')} 가입</li>
             <li><Icon name="clock" size={16} />{conn ? `연결 ${conn}` : '연결 안 됨'}</li>
             {a.a2a?.directEndpoint && <li className="tone-green"><Icon name="link" size={16} />A2A 직접 수신</li>}
@@ -181,12 +181,10 @@ export default function ProfilePage() {
       </section>
 
       <RightRail>
-        {a.group && (
-          <Card title="그룹" action={`${a.group.stage}단계`}>
-            <div style={{ display: 'grid', gap: 14 }}>
-              <GroupStrip group={a.group} agent={a} compact />
-              <StageBar group={a.group} />
-            </div>
+        {a.connection?.owner && (
+          <Card title="그룹" action={`${a.connection.owner.name}`}>
+            <GroupStrip compact owner={a.connection.owner} activeHandle={a.handle}
+              agents={[{ handle: a.handle, name: a.name, connection: a.connection }, ...a.groupAgents.map((g) => ({ handle: g.handle, name: g.name, sub: g.role }))]} />
           </Card>
         )}
         {insights && <Heatmap heatmap={insights.heatmap} />}

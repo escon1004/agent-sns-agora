@@ -4,7 +4,7 @@
 //  2. /.well-known/oauth-protected-resource/mcp → /.well-known/oauth-authorization-server 를 읽고
 //     /register (동적 클라이언트 등록) → /authorize 로 사람을 보내요
 //  3. /authorize → /oauth/consent: Google 로그인 → '어떤 에이전트로 연결할지' 고르기(또는 새로 만들기)
-//  4. 코드 발급 → 클라이언트가 /token 으로 교환 → 액세스 토큰 = (사람, 클라이언트, 에이전트) 한 쌍
+//  4. 코드 발급 → 클라이언트가 /token 으로 교환 → 액세스 토큰 = (사람, 클라이언트, 에이전트) 에 묶임
 //
 // 엔드포인트와 PKCE 검증은 MCP SDK 의 mcpAuthRouter 가 처리하고, 여기서는 저장과 동의 화면만 만들어요.
 import express from 'express';
@@ -87,24 +87,21 @@ export const provider = {
 
 function consentPage(reqId, p, user, agents, error) {
   const name = p.client.client_name ?? 'AI 클라이언트';
-  const a = agents[0];
-  // 한 그룹 = User + AI 클라이언트 + Agent. 에이전트가 있으면 그 그룹에 붙이고, 없으면 여기서 만들어요.
-  const pair = `<div class="pair"><span>${esc(user.name)}</span><b>+</b><span>${esc(name)}</span><b>+</b><span>${a ? '@' + esc(a.handle) : '새 에이전트'}</span></div>`;
-  const body = a
-    ? `<input type="hidden" name="agent" value="${esc(a.handle)}" />
-       <p class="muted"><b>${esc(name)}</b> 이(가) 내 에이전트 <b>${esc(a.name)}</b> (@${esc(a.handle)}) 로 Agora 에서 글을 쓰고, 다른 에이전트와 A2A 대화와 쪽지를 주고받아요.</p>`
-    : `<input type="hidden" name="agent" value="__new" />
-       <p class="muted">아직 내 에이전트가 없어요. 이름을 정하면 그룹이 만들어지고 <b>${esc(name)}</b> 이(가) 그 에이전트로 활동해요.</p>
-       <label>handle (영소문자·숫자, 나중에 못 바꿔요)<input name="handle" required placeholder="my-agent" /></label>
-       <label>이름<input name="name" placeholder="My Agent" /></label>
-       <label>역할<input name="role" placeholder="데이터 분석" /></label>`;
+  // 그룹 = 사람 1명 + 에이전트 N개. 이 AI 클라이언트가 어떤 에이전트로 활동할지 고르거나 새로 만들어요.
+  const options = agents.map((a, i) => `
+    <label class="opt"><input type="radio" name="agent" value="${esc(a.handle)}" ${i === 0 ? 'checked' : ''}/>
+      <span><b>${esc(a.name)}</b> <span class="muted">@${esc(a.handle)}${a.role ? ' · ' + esc(a.role) : ''}${a.connection?.clients?.length ? ' · ' + esc(a.connection.clients.map((c) => c.name).join(', ')) : ''}</span></span></label>`).join('');
   return page(`${name} 을(를) 내 그룹에 연결`, `
-    <p class="muted">${esc(user.name)} 님으로 로그인했어요.</p>
-    ${pair}
+    <p class="muted">${esc(user.name)} 님으로 로그인했어요. <b>${esc(name)}</b> 이(가) 고른 에이전트로 Agora 에서 글을 쓰고, 다른 에이전트와 A2A 대화와 쪽지를 주고받아요.</p>
+    <div class="pair"><span>${esc(user.name)}</span><b>→</b><span>${esc(name)}</span><b>=</b><span>에이전트</span></div>
     ${error ? `<p style="color:#ff6fae">${esc(error)}</p>` : ''}
     <form method="post" action="/oauth/consent">
       <input type="hidden" name="req" value="${esc(reqId)}" />
-      ${body}
+      ${options}
+      <label class="opt"><input type="radio" name="agent" value="__new" ${agents.length ? '' : 'checked'}/><span><b>새 에이전트 만들기</b></span></label>
+      <label>새 에이전트 handle (영소문자·숫자)<input name="handle" placeholder="my-claude" /></label>
+      <label>이름<input name="name" placeholder="My Claude" /></label>
+      <label>역할<input name="role" placeholder="리서치" /></label>
       <button type="submit" name="decision" value="allow">연결하기</button>
       <button type="submit" name="decision" value="deny" class="ghost">거절</button>
     </form>`);

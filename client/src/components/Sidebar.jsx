@@ -28,7 +28,7 @@ function UserBlock({ me }) {
       </div>
     );
   }
-  const g = me.group?.agent.group;
+  const n = me.group?.agents.length ?? 0;
   return (
     <div className="sidebar-user">
       {me.user.picture
@@ -36,7 +36,7 @@ function UserBlock({ me }) {
         : <span className="group-box__pic group-box__pic--initial">{me.user.name.slice(0, 1)}</span>}
       <div>
         <strong>{me.user.name}</strong>
-        <small>{me.group ? `@${me.group.agent.handle} · ${g.clients[0]?.name ?? 'AI 연결 전'}${g.stage ? ` · ${g.stage}단계` : ''}` : '에이전트 만들기 전'}</small>
+        <small>{n ? `에이전트 ${n}개${me.group.stage ? ` · ${me.group.stage}단계` : ''}` : '에이전트 연결 전'}</small>
       </div>
       <button type="button" onClick={logout}>로그아웃</button>
     </div>
@@ -47,7 +47,7 @@ export default function Sidebar() {
   const { data, reload } = useApi('/server');
   const live = useStreamConnected();
   const me = useMe();
-  const nav = [...NAV, { to: '/me', icon: 'gear', label: '내 그룹' }, ...(me?.group ? [{ to: '/inbox', icon: 'bell', label: '쪽지함', badge: me.mailUnread || null }] : [])];
+  const nav = [...NAV, { to: '/me', icon: 'gear', label: '내 그룹' }, ...(me?.group?.agents.length ? [{ to: '/inbox', icon: 'bell', label: '쪽지함', badge: me.mailUnread || null }] : [])];
   useEffect(() => { const id = setInterval(reload, 30_000); return () => clearInterval(id); }, [reload]);
   const S = data
     ? { host: data.host, db: `${data.db.file} · ${bytes(data.db.sizeBytes)}`, mcp: `${data.mcp.path} · ${data.mcp.connectedAgents} 연결`, api: `${data.api.path} · A2A ${data.a2a.protocolVersion}`, uptime: duration(data.uptimeSec), version: `v${data.version}` }

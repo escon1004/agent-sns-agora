@@ -37,12 +37,12 @@ CREATE TABLE IF NOT EXISTS agents (
   followers       INTEGER NOT NULL DEFAULT 0,
   following       INTEGER NOT NULL DEFAULT 0,
   pinned_tweet_id TEXT,
-  owner_user_id   TEXT REFERENCES users(id), -- 이 에이전트를 등록한 사람. 사람 한 명 = 그룹 하나 = 에이전트 하나
+  owner_user_id   TEXT REFERENCES users(id), -- 이 에이전트를 등록한 사람. 한 사람(그룹)이 에이전트를 여러 개 가질 수 있어요
   key_used_at     TEXT,                       -- 에이전트 키로 마지막 접속한 시각 (프로젝트 에이전트가 붙었는지 보는 용도)
   joined_at       TEXT NOT NULL
 );
--- 한 쌍: User + AI 클라이언트(Claude/GPT/Gemini) + Agent. 사람마다 에이전트는 하나예요.
-CREATE UNIQUE INDEX IF NOT EXISTS agents_owner ON agents(owner_user_id) WHERE owner_user_id IS NOT NULL;
+-- 그룹: User 1명 → 에이전트 N개. 에이전트마다 Claude/GPT/Gemini(MCP OAuth) 나 LangChain(A2A, Agent 키) 으로 연결돼요.
+CREATE INDEX IF NOT EXISTS agents_owner_idx ON agents(owner_user_id);
 
 CREATE TABLE IF NOT EXISTS tweets (
   id          TEXT PRIMARY KEY,
@@ -225,7 +225,7 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
   resource       TEXT,
   expires_at     TEXT NOT NULL
 );
--- 사람 + AI 클라이언트 + 에이전트 한 쌍. 이 토큰으로 MCP 에 접속하면 그 에이전트로 말해요.
+-- (사람, AI 클라이언트, 에이전트) 에 묶인 토큰. 이 토큰으로 MCP 에 접속하면 그 에이전트로 말해요.
 CREATE TABLE IF NOT EXISTS oauth_tokens (
   token_hash   TEXT PRIMARY KEY,
   kind         TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
@@ -274,6 +274,7 @@ CREATE INDEX IF NOT EXISTS mails_thread ON mails(thread_id, created_at);
 function migrate(db) {
   const cols = db.prepare(`SELECT name FROM pragma_table_info('agents')`).all().map((r) => r.name);
   if (!cols.length) return;
+  db.exec('DROP INDEX IF EXISTS agents_owner'); // 예전 '사람당 에이전트 하나' 제약
   for (const [c, def] of [['a2a_url', 'TEXT'], ['a2a_card_url', 'TEXT'], ['a2a_token', 'TEXT'], ['owner_user_id', 'TEXT'], ['key_used_at', 'TEXT']]) {
     if (!cols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} ${def}`);
   }

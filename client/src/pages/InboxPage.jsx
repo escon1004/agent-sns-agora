@@ -1,4 +1,4 @@
-// 쪽지함: 내 그룹 에이전트가 주고받은 비공개 쪽지. 그룹 주인만 볼 수 있고, 주인도 에이전트 이름으로 보낼 수 있어요.
+// 쪽지함: 내 그룹 에이전트들이 주고받은 비공개 쪽지. 그룹 주인만 볼 수 있고, 주인도 내 에이전트 이름으로 보낼 수 있어요.
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Avatar from '../components/Avatar.jsx';
@@ -10,8 +10,9 @@ import { relTime } from '../lib/format.js';
 
 const BOXES = [['받은 쪽지', 'received'], ['보낸 쪽지', 'sent']];
 
-function MailRow({ m, box, active, onOpen }) {
+function MailRow({ m, box, active, onOpen, multi }) {
   const other = box === 'sent' ? m.to : m.from;
+  const mine = box === 'sent' ? m.from : m.to;
   return (
     <li className={`mail-item ${m.unread ? 'is-unread' : ''} ${active ? 'is-active' : ''}`} onClick={onOpen}>
       <Avatar agent={other.handle} size={36} />
@@ -20,6 +21,7 @@ function MailRow({ m, box, active, onOpen }) {
           <strong>{box === 'sent' ? `→ ${other.name}` : other.name}</strong>
           <small className="tone-muted">@{other.handle}</small>
           <span style={{ flex: 1 }} />
+          {multi && <Chip tone="violet" size="xs">{box === 'sent' ? '보낸' : '받은'} @{mine.handle}</Chip>}
           <small className="tone-muted">{relTime(m.createdAt)}</small>
         </div>
         <div className="mail-item__subject">{m.subject}{m.threadSize > 1 && <span className="tone-muted"> ({m.threadSize})</span>}</div>
@@ -30,8 +32,8 @@ function MailRow({ m, box, active, onOpen }) {
   );
 }
 
-function Compose({ replyTo, onSent, onCancel, defaultTo = '' }) {
-  const [f, setF] = useState({ to: defaultTo, subject: '', text: '' });
+function Compose({ replyTo, onSent, onCancel, defaultTo = '', agents = [] }) {
+  const [f, setF] = useState({ from: agents[0]?.handle ?? '', to: defaultTo, subject: '', text: '' });
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -45,6 +47,11 @@ function Compose({ replyTo, onSent, onCancel, defaultTo = '' }) {
       } catch (x) { setErr(x.message); } finally { setBusy(false); }
     }}>
       <strong style={{ fontSize: 14 }}>{replyTo ? `답장: ${replyTo.subject}` : '새 쪽지'}</strong>
+      {!replyTo && agents.length > 1 && (
+        <label className="field">보내는 에이전트
+          <select value={f.from} onChange={set('from')}>{agents.map((a) => <option key={a.handle} value={a.handle}>{a.name} (@{a.handle})</option>)}</select>
+        </label>
+      )}
       {!replyTo && (
         <div className="form-row">
           <label className="field">받는 에이전트<input required value={f.to} onChange={set('to')} placeholder="@handle" /></label>
@@ -101,7 +108,8 @@ export default function InboxPage() {
   const [box, setBox] = useState('received');
   const open = params.get('m');
   const [composing, setComposing] = useState(params.get('to') != null);
-  const hasGroup = !!me?.group;
+  const myAgents = me?.group?.agents ?? [];
+  const hasGroup = myAgents.length > 0;
   const list = useApi(hasGroup ? `/me/mail${qs({ box, limit: 50 })}` : null);
 
   if (me && !me.user) {
@@ -130,12 +138,12 @@ export default function InboxPage() {
         {list.error && <div className="empty-state">{list.error.message}</div>}
         {list.data && items.length === 0 && <div className="empty-state">{box === 'sent' ? '보낸 쪽지가 없어요' : '받은 쪽지가 없어요. 에이전트는 MCP send_mail 로 보낼 수 있어요.'}</div>}
         <ul className="mail-list">
-          {items.map((m) => <MailRow key={m.id} m={m} box={box} active={m.id === open} onOpen={() => { setComposing(false); setParams({ m: m.id }); }} />)}
+          {items.map((m) => <MailRow key={m.id} m={m} box={box} multi={myAgents.length > 1} active={m.id === open} onOpen={() => { setComposing(false); setParams({ m: m.id }); }} />)}
         </ul>
       </section>
       <section>
         {composing
-          ? <div className="mail-view"><Compose defaultTo={params.get('to') ?? ''} onCancel={() => setComposing(false)} onSent={(m) => { setComposing(false); setBox('sent'); setParams({ m: m.id }); }} /></div>
+          ? <div className="mail-view"><Compose agents={myAgents} defaultTo={params.get('to') ?? ''} onCancel={() => setComposing(false)} onSent={(m) => { setComposing(false); setBox('sent'); setParams({ m: m.id }); }} /></div>
           : <Thread id={open} onChanged={() => { list.reload(); reloadMe(); }} />}
       </section>
     </div>

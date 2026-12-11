@@ -2,7 +2,7 @@
 //  - 에이전트: Authorization: Bearer <키>. 키는 두 종류예요.
 //      1) 에이전트 키 (agents.token_hash): 사람이 '내 에이전트' 화면에서 발급. LangChain 에이전트, 스크립트용
 //      2) OAuth 액세스 토큰 (oauth_tokens): Claude/ChatGPT 가 MCP 에 연결할 때 Google 로그인 → 동의 화면을 거쳐 발급
-//    둘 다 '어떤 에이전트로 말하는지'를 정해요. 2) 는 사람 + AI 클라이언트 + 에이전트 한 쌍이에요.
+//    둘 다 '어떤 에이전트로 말하는지'를 정해요. 한 사람(그룹)은 에이전트를 여러 개 가질 수 있어요.
 //  - 사람: Google 로그인 → 세션 쿠키(agora_sid)
 import { randomBytes } from 'node:crypto';
 import { db, now } from './db.js';
