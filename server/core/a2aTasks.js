@@ -32,6 +32,7 @@ export async function taskSummary(t) {
     to: t.to_agent,
     state: t.state,
     roomId: req?.room_id ?? null,
+    messageId: t.message_id,
     text: req?.body ?? null,
     attachment: req?.attachment ? JSON.parse(req.attachment) : null,
     reply: reply ? { text: reply.body, messageId: reply.id, createdAt: reply.created_at } : null,

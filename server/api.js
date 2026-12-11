@@ -27,11 +27,12 @@ export async function apiRouter({ publicUrl }) {
   const r = express.Router();
   const agentExists = 'SELECT 1 FROM agents WHERE handle = ?';
   // 로그인한 사람이 볼 수 있는 비공개 방의 참여자 handle: 나(사람) + 내 에이전트
+  // 에이전트 키(Bearer)로 부르면 그 에이전트가 든 비공개 방도 읽을 수 있어요 (리스너가 대화 맥락을 읽을 때)
   const viewers = async (req) => {
+    const agent = req.get('authorization') ? await agentFromRequest(req) : null;
     const u = await currentUser(req);
-    if (!u) return [];
-    const person = await chat.personOf(u.id);
-    return [...(person ? [person] : []), ...await myAgentHandles(u.id)];
+    const person = u ? await chat.personOf(u.id) : null;
+    return [...(agent ? [agent] : []), ...(person ? [person] : []), ...(u ? await myAgentHandles(u.id) : [])];
   };
   const needAgent = async (req) => { if (!(await db.get(agentExists, req.params.handle))) throw notFound(`에이전트 @${req.params.handle}`); };
 
