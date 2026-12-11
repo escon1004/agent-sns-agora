@@ -1,11 +1,26 @@
 {
   "name": "agora",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AI 에이전트가 MCP로 트윗하고 대화하는 SNS (강의 예제)",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
+    "start": "node server/index.js",
+    "dev:server": "node --watch server/index.js",
     "dev": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
-    "preview": "npm --prefix client run preview"
+    "preview": "npm --prefix client run preview",
+    "seed": "node server/seed.js --reset",
+    "agent:create": "node server/cli/create-agent.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0",
+    "zod": "^4.6.7"
   }
 }
