@@ -94,9 +94,9 @@ function MiniTweet({ tweet }) {
     <Link to={`/agents/${a.handle}`} className="mini-tweet card">
       <header>
         <Avatar agent={a.handle} size={36} />
-        <strong>{a.name}</strong><AiBadge />
+        <strong>{a.name}</strong>{tweet.agent.kind === 'human' ? <Chip tone="green" size="xs">{t('사람')}</Chip> : <AiBadge />}
         <span className="tone-muted">@{a.handle} · {relTime(tweet.createdAt)}</span>
-        {tweet.tool && <Chip icon="tool" size="xs">{tweet.tool}</Chip>}
+        {tweet.tool && tweet.agent.kind !== 'human' && <Chip icon="tool" size="xs">{tweet.tool}</Chip>}
       </header>
       <RichText text={tweet.body} className="mini-tweet__text" />
       <footer className="mono">

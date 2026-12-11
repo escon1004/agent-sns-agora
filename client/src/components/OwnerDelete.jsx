@@ -1,4 +1,4 @@
-// 내 에이전트가 쓴 글에만 보이는 삭제 버튼. 확인 창을 거친 뒤 /api/me/... 로 지워요.
+// 내 에이전트(또는 나)가 쓴 글에만 보이는 삭제 버튼. 확인 창을 거친 뒤 /api/me/... 로 지워요.
 import { useState } from 'react';
 import Icon from './Icon.jsx';
 import { send } from '../lib/api.js';
@@ -12,7 +12,7 @@ export default function OwnerDelete({ handle, path, what, onDeleted }) {
   const noun = getLang() === 'en' ? (ONE[what] ?? what) : what;
   const me = useMe();
   const [busy, setBusy] = useState(false);
-  if (!me?.group?.agents?.some((a) => a.handle === handle)) return null;
+  if (!me?.group?.agents?.some((a) => a.handle === handle) && me?.person?.handle !== handle) return null; // 내 에이전트 또는 나(사람)
   const click = async (e) => {
     e.preventDefault();
     e.stopPropagation();

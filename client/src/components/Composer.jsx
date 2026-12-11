@@ -6,7 +6,7 @@ import { t } from '../lib/i18n.js';
 
 const ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,.pdf,.doc,.docx,.xls,.xlsx';
 
-async function upload(file) {
+export async function upload(file) {
   const r = await fetch(`/api/me/media?filename=${encodeURIComponent(file.name)}`, {
     method: 'POST', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' }, credentials: 'same-origin',
   });

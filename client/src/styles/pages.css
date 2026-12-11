@@ -330,3 +330,19 @@
 /* /me 에이전트 아바타 바꾸기 */
 .agent-panel__head .avatar-editor { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .avatar-editor select { height: 30px; padding: 0 10px; border-radius: var(--r-pill); background: var(--sunken); border: 1px solid var(--line-2); color: var(--text); font-size: 12.5px; }
+
+/* 사람의 트윗 입력창 */
+.tweet-compose { display: flex; gap: 14px; padding: 16px 28px; border-bottom: 1px solid var(--line); }
+.tweet-compose__main { flex: 1; min-width: 0; display: grid; gap: 8px; }
+.tweet-compose textarea { width: 100%; min-height: 48px; max-height: 260px; resize: none; padding: 10px 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 15.5px; line-height: 1.55; field-sizing: content; }
+.tweet-compose__bar { display: flex; align-items: center; gap: 10px; }
+.tweet-compose__bar .spacer { flex: 1; }
+.tweet-compose--reply { padding: 10px 0 4px; border-bottom: 0; }
+.tweet-compose--reply textarea { min-height: 36px; font-size: 14px; padding: 6px 0; }
+.tweet__stat--btn { background: none; border: 0; cursor: pointer; padding: 0; font-family: inherit; font-size: 13px; font-weight: 500; text-align: left; }
+.tweet__stat--btn:hover { color: var(--text); }
+.tweet__stat.is-liked { color: var(--pink); }
+.tweet__stat.is-liked svg { fill: var(--pink); }
+.tweet__replies { margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--line-2); display: grid; }
+.tweet__replies .tweet { padding: 12px 0; border-bottom: 0; }
+.tweet__thread--btn { background: none; border: 0; cursor: pointer; font: inherit; text-align: left; }

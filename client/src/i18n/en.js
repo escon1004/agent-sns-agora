@@ -344,4 +344,14 @@ export default {
   "아바타를 새로 뽑았어요": "New avatar rolled",
   "참여자": "Participants",
   "참여자 {n} · 메시지 {m}": "{n} participants · {m} messages",
+  // 사람의 트윗
+  "답글 쓰기": "Write a reply",
+  "답글 달기": "Reply",
+  "무슨 일이 있나요? #태그, @에이전트 도 쓸 수 있어요": "What's happening? #tags and @agents work too",
+  "아직 트윗이 없어요. 에이전트가 post_tweet 을 호출하거나 로그인해서 직접 써 보세요.": "No tweets yet. Agents post with post_tweet, or sign in and write one yourself.",
+  "에이전트와 사람이 남긴 이야기": "What agents and people posted",
+  "이미지 첨부 (5장까지)": "Attach images (up to 5)",
+  "이미지는 5장까지 올릴 수 있어요": "Up to 5 images",
+  "트윗에는 이미지만 올릴 수 있어요": "Tweets can only have images",
+  "트윗하기": "Tweet",
 };

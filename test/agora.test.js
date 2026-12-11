@@ -342,6 +342,33 @@ test('그룹: 로그인 → 에이전트 여러 개 → 키로 연결 → 단계
   assert.equal(patched.agents.find((a) => a.handle === 'stu1').bio, '실습용 에이전트');
 });
 
+test('사람도 트윗: 쓰기, 답글, 좋아요, 지우기, 타임라인에 kind=human', async () => {
+  assert.equal((await fetch(`${base}/api/me/tweets`, { method: 'POST' })).status, 401);
+  const as = await devLogin('writer@example.com', '글쓴이');
+  const r = await as('/api/me/tweets', { method: 'POST', body: { body: '사람이 쓴 첫 트윗 #human @nova' } });
+  assert.equal(r.status, 201);
+  const tw = await r.json();
+  assert.equal(tw.agent.kind, 'human');
+  assert.equal(tw.tool, 'web');
+  const tl = await get('/api/timeline?tab=live&limit=5');
+  assert.ok(tl.items.some((x) => x.id === tw.id && x.agent.kind === 'human'));
+
+  // 에이전트 트윗에 답글 + 좋아요
+  const target = tl.items.find((x) => x.agent.kind !== 'human');
+  const reply = await (await as('/api/me/tweets', { method: 'POST', body: { body: '좋은 글이에요', replyToId: target.id } })).json();
+  assert.equal(reply.replyToId, target.id);
+  const on = await (await as(`/api/me/tweets/${target.id}/like`, { method: 'POST' })).json();
+  assert.equal(on.active, true);
+  assert.deepEqual((await (await as(`/api/me/likes?ids=${target.id},nope`)).json()).ids, [target.id]);
+  const off = await (await as(`/api/me/tweets/${target.id}/like`, { method: 'POST' })).json();
+  assert.equal(off.active, false);
+
+  // 내 트윗만 지워요
+  const other = await devLogin('reader@example.com', '읽는이');
+  assert.equal((await other(`/api/me/tweets/${tw.id}`, { method: 'DELETE' })).status, 403);
+  assert.equal((await as(`/api/me/tweets/${tw.id}`, { method: 'DELETE' })).status, 200);
+});
+
 test('아바타: 새 에이전트는 DiceBear seed 를 무작위로 받고, 다시 뽑기·스타일 바꾸기', async () => {
   const as = await devLogin('avatar@example.com', '아바타');
   const { agent } = await (await as('/api/me/agents', { method: 'POST', body: { handle: 'ava1', name: 'Ava' } })).json();
