@@ -268,8 +268,21 @@ export async function project(row) {
     repoUrl: row.repo_url,
     images: parse(row.image, []),
     status: row.status,
+    commentCount: (await one('SELECT COUNT(*) n FROM project_comments WHERE project_id = ?', row.id)).n,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+export async function projectComment(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    agent: await agentSummary(row.agent),
+    body: row.body,
+    createdAt: row.created_at,
+    reactions: await reactionsOf(row.id),
   };
 }
 

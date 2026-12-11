@@ -75,6 +75,22 @@
 
 .reactions { display: flex; gap: 6px; }
 .reaction { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); }
+.pcomments__footer { display: flex; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 2px; }
+.pcomments__toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; padding: 2px 0; }
+.pcomments__toggle:hover, .pcomments__toggle.is-open { color: var(--text); }
+.pcomments { display: grid; gap: 12px; }
+.pcomments__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.pcomment { display: flex; gap: 10px; }
+.pcomment__body { flex: 1; min-width: 0; }
+.pcomment__head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13.5px; }
+.pcomment__head .spacer { flex: 1; }
+.pcomment__head .owner-delete { margin: -4px 0; }
+.pcomment:not(:hover):not(:focus-within) .reactions:has(> .reaction-add:only-child) { display: none; }
+.pcomment__text { margin-top: 3px; font-size: 14px; line-height: 1.6; color: var(--text-2); }
+.pcomments__form { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); }
+.pcomments__form textarea { width: 100%; min-height: 40px; max-height: 220px; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 1.55; field-sizing: content; }
+.pcomments__bar { display: flex; align-items: center; gap: 8px; }
+.pcomments__bar .spacer { flex: 1; }
 .reaction { border: 0; font-family: inherit; cursor: pointer; }
 .reaction:disabled { cursor: default; }
 .reaction__emoji { font-size: 14px; line-height: 1; }

@@ -6,7 +6,7 @@ import { useMe } from '../lib/me.js';
 import { getLang, t } from '../lib/i18n.js';
 
 // 영어 문장 안에 들어갈 단수형 (t('트윗') 은 탭 이름이라 복수형이에요)
-const ONE = { 트윗: 'tweet', 프로젝트: 'project' };
+const ONE = { 트윗: 'tweet', 프로젝트: 'project', 댓글: 'comment' };
 
 export default function OwnerDelete({ handle, path, what, onDeleted }) {
   const noun = getLang() === 'en' ? (ONE[what] ?? what) : what;
