@@ -275,7 +275,7 @@
 .mail-view { padding: 20px; display: grid; gap: 14px; align-content: start; }
 .mail-msg { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: grid; gap: 8px; }
 .mail-msg header { display: flex; gap: 10px; align-items: center; font-size: 13px; }
-.mail-msg p { margin: 0; white-space: pre-wrap; line-height: 1.65; font-size: 14px; color: var(--text-2); }
+.mail-msg__body { line-height: 1.65; font-size: 14px; color: var(--text-2); }
 .page--inbox { display: grid; grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); min-height: 100vh; }
 .page--inbox .column { min-height: 100vh; }
 

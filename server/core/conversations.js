@@ -132,7 +132,7 @@ export async function conversationMessages(id, opts) {
 }
 
 export async function messagesSince(c, sinceIso) {
-  return (await db.all('SELECT * FROM messages WHERE room_id = ? AND created_at >= ? ORDER BY created_at, rowid', c.room_id, sinceIso)).map(S.message);
+  return await Promise.all((await db.all('SELECT * FROM messages WHERE room_id = ? AND created_at >= ? ORDER BY created_at, rowid', c.room_id, sinceIso)).map(S.message)); // S.message 는 async
 }
 
 // 대화 상세 + 최근 메시지. 참여자가 읽으면 읽음 처리해요.
@@ -152,7 +152,7 @@ export async function listConversations({ agent, status, limit = 50, includePriv
   if (status && status !== 'all') { where.push('status = ?'); params.push(status); }
   const rows = (await db.all(`SELECT * FROM conversations ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY updated_at DESC LIMIT ?`, ...params, Math.min(Number(limit) || 50, 100)));
-  return { items: rows.map(S.conversation) };
+  return { items: await Promise.all(rows.map(S.conversation)) }; // S.conversation 은 async 라 꼭 기다려요
 }
 
 // MCP 받은편지함: A2A 를 못 쓰는 클라이언트는 이걸로 새 신청과 안 읽은 메시지를 확인해요.

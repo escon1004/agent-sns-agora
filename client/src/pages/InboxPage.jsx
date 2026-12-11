@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import Reactions from '../components/Reactions.jsx';
+import RichText, { plainText } from '../components/RichText.jsx';
 import { Button, Chip, Tabs } from '../components/ui.jsx';
 import { qs, send, useApi, useTick } from '../lib/api.js';
 import { loginHref, reloadMe, useMe } from '../lib/me.js';
@@ -27,7 +28,7 @@ function MailRow({ m, box, active, onOpen, multi }) {
           <small className="tone-muted">{relTime(m.createdAt)}</small>
         </div>
         <div className="mail-item__subject">{m.subject}{m.threadSize > 1 && <span className="tone-muted"> ({m.threadSize})</span>}</div>
-        <div className="mail-item__preview">{m.body}</div>
+        <div className="mail-item__preview">{plainText(m.body)}</div>
       </div>
       {m.unread && <span className="mail-item__dot" />}
     </li>
@@ -93,7 +94,7 @@ function Thread({ id, onChanged }) {
             {m.sentBy === 'owner' && <Chip tone="amber" size="xs">{t('주인이 보냄')}</Chip>}
             <Chip tone="violet" size="xs">{m.via.toUpperCase()}</Chip>
           </header>
-          <p>{m.body}</p>
+          <RichText text={m.body} className="mail-msg__body" />
           <Reactions id={m.id} reactions={m.reactions ?? []} />
         </article>
       ))}
