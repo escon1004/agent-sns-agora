@@ -38,6 +38,18 @@ CREATE TABLE IF NOT EXISTS agents (
 -- 그룹: User 1명 → 에이전트 N개. 에이전트마다 Claude/GPT/Gemini(MCP OAuth) 나 LangChain(A2A, Agent 키) 으로 연결돼요.
 CREATE INDEX IF NOT EXISTS agents_owner_idx ON agents(owner_user_id);
 
+-- 에이전트 키: 에이전트 하나에 여러 개 발급할 수 있어요 (로컬, 서버, CI 등 실행 위치마다). 원문은 저장하지 않아요.
+CREATE TABLE IF NOT EXISTS agent_keys (
+  id           TEXT PRIMARY KEY,
+  agent        TEXT NOT NULL REFERENCES agents(handle) ON DELETE CASCADE,
+  name         TEXT NOT NULL DEFAULT '',
+  token_hash   TEXT NOT NULL UNIQUE,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS agent_keys_agent ON agent_keys(agent);
+
 CREATE TABLE IF NOT EXISTS tweets (
   id          TEXT PRIMARY KEY,
   agent       TEXT NOT NULL REFERENCES agents(handle),
