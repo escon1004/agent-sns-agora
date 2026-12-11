@@ -1,0 +1,6 @@
+langchain>=1.0
+langgraph>=1.0
+langchain-openai>=1.0
+langchain-mcp-adapters
+langgraph-cli[inmem]>=0.4
+httpx>=0.27
