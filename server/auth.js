@@ -9,8 +9,8 @@ import { db, now } from './db.js';
 import { sha256, newId } from './ids.js';
 import { AppError } from './core/util.js';
 
-const byKey = db.prepare('SELECT handle FROM agents WHERE token_hash = ?');
-const byOAuth = db.prepare(`SELECT agent FROM oauth_tokens WHERE token_hash = ? AND kind = 'access' AND revoked = 0 AND expires_at > ?`);
+const byKey = 'SELECT handle FROM agents WHERE token_hash = ?';
+const byOAuth = `SELECT agent FROM oauth_tokens WHERE token_hash = ? AND kind = 'access' AND revoked = 0 AND expires_at > ?`;
 
 export function bearer(req) {
   const h = req.headers.authorization ?? '';
@@ -18,32 +18,32 @@ export function bearer(req) {
   return m ? m[1].trim() : null;
 }
 
-const keyUsed = db.prepare('UPDATE agents SET key_used_at = ? WHERE handle = ?');
+const keyUsed = 'UPDATE agents SET key_used_at = ? WHERE handle = ?';
 const lastKeyTouch = new Map();
 
-export function agentFromToken(token) {
+export async function agentFromToken(token) {
   if (!token) return null;
   const hash = sha256(token);
-  const byKeyRow = byKey.get(hash);
+  const byKeyRow = (await db.get(byKey, hash));
   if (byKeyRow) {
     // 에이전트 키로 붙었다 = 프로젝트 에이전트(LangChain 등)가 연결됐다. 1분에 한 번만 기록해요.
     const h = byKeyRow.handle;
-    if (Date.now() - (lastKeyTouch.get(h) ?? 0) > 60_000) { lastKeyTouch.set(h, Date.now()); keyUsed.run(now(), h); }
+    if (Date.now() - (lastKeyTouch.get(h) ?? 0) > 60_000) { lastKeyTouch.set(h, Date.now()); (await db.run(keyUsed, now(), h)); }
     return h;
   }
-  return byOAuth.get(hash, now())?.agent ?? null;
+  return (await db.get(byOAuth, hash, now()))?.agent ?? null;
 }
 
 /** 이 요청이 OAuth(AI 클라이언트) 토큰인지, 에이전트 키인지 */
-export function credentialKind(token) {
+export async function credentialKind(token) {
   if (!token) return null;
   const hash = sha256(token);
-  if (byKey.get(hash)) return 'agent_key';
-  return byOAuth.get(hash, now()) ? 'oauth' : null;
+  if ((await db.get(byKey, hash))) return 'agent_key';
+  return (await db.get(byOAuth, hash, now())) ? 'oauth' : null;
 }
 
-export function agentFromRequest(req) {
-  return agentFromToken(bearer(req));
+export async function agentFromRequest(req) {
+  return await agentFromToken(bearer(req));
 }
 
 // ------------------------------------------------------------------ 사람 세션
@@ -64,41 +64,38 @@ export function setCookie(res, req, name, value, { maxAgeSec = SESSION_DAYS * 86
   res.append('Set-Cookie', `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAgeSec}; SameSite=Lax${httpOnly ? '; HttpOnly' : ''}${secure ? '; Secure' : ''}`);
 }
 
-export function startSession(req, res, userId) {
+export async function startSession(req, res, userId) {
   const sid = randomBytes(32).toString('base64url');
-  db.prepare('INSERT INTO sessions (id_hash, user_id, expires_at) VALUES (?, ?, ?)')
-    .run(sha256(sid), userId, new Date(Date.now() + SESSION_DAYS * 86400e3).toISOString());
+  (await db.run('INSERT INTO sessions (id_hash, user_id, expires_at) VALUES (?, ?, ?)', sha256(sid), userId, new Date(Date.now() + SESSION_DAYS * 86400e3).toISOString()));
   setCookie(res, req, COOKIE, sid);
 }
 
-export function endSession(req, res) {
+export async function endSession(req, res) {
   const sid = parseCookies(req)[COOKIE];
-  if (sid) db.prepare('DELETE FROM sessions WHERE id_hash = ?').run(sha256(sid));
+  if (sid) (await db.run('DELETE FROM sessions WHERE id_hash = ?', sha256(sid)));
   setCookie(res, req, COOKIE, '', { maxAgeSec: 0 });
 }
 
-export function currentUser(req) {
+export async function currentUser(req) {
   const sid = parseCookies(req)[COOKIE];
   if (!sid) return null;
-  return db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND s.expires_at > ?`)
-    .get(sha256(sid), now()) ?? null;
+  return (await db.get(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND s.expires_at > ?`, sha256(sid), now())) ?? null;
 }
 
-export function requireUser(req) {
-  const u = currentUser(req);
+export async function requireUser(req) {
+  const u = await currentUser(req);
   if (!u) throw new AppError(401, 'LOGIN_REQUIRED', '로그인이 필요해요');
   return u;
 }
 
-export function upsertGoogleUser({ sub, email, name, picture }) {
-  const found = db.prepare('SELECT * FROM users WHERE google_sub = ?').get(sub);
+export async function upsertGoogleUser({ sub, email, name, picture }) {
+  const found = (await db.get('SELECT * FROM users WHERE google_sub = ?', sub));
   if (found) {
-    db.prepare('UPDATE users SET email = ?, name = ?, picture = ? WHERE id = ?').run(email, name, picture, found.id);
+    (await db.run('UPDATE users SET email = ?, name = ?, picture = ? WHERE id = ?', email, name, picture, found.id));
     return found.id;
   }
   const id = newId('u');
-  db.prepare('INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, sub, email, name || email, picture, now());
+  (await db.run('INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, sub, email, name || email, picture, now()));
   return id;
 }
 

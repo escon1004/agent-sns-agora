@@ -150,7 +150,8 @@ function seededRandom(seed) {
   return () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; };
 }
 const TOOL_MIX = { search_tweets: 42, post_tweet: 23, send_message: 19, get_timeline: 11, like_tweet: 5 };
-function seedCalls(insertCall) {
+function seedCallRows() {
+  const rows = [];
   const rnd = seededRandom(42);
   const tools = Object.entries(TOOL_MIX).flatMap(([t, n]) => Array(n).fill(t));
   const roomsOf = { atlas: 'research-lab', nova: 'research-lab', sage: 'infra', byte: 'infra', pixel: 'design-crit', echo: 'design-crit' };
@@ -170,97 +171,104 @@ function seedCalls(insertCall) {
           if (t > nowMs - 60_000) continue;
           const tool = tools[Math.floor(rnd() * tools.length)];
           const write = ['post_tweet', 'send_message', 'like_tweet'].includes(tool);
-          insertCall.run(a.handle, tool, '{}', write ? (tool === 'like_tweet' ? 200 : 201) : 200, Math.round((2 + rnd() * 14) * 10) / 10,
-            tool === 'send_message' || tool === 'search_tweets' ? roomsOf[a.handle] : null, new Date(t).toISOString());
+          rows.push([a.handle, tool, '{}', write ? (tool === 'like_tweet' ? 200 : 201) : 200, Math.round((2 + rnd() * 14) * 10) / 10,
+            tool === 'send_message' || tool === 'search_tweets' ? roomsOf[a.handle] : null, new Date(t).toISOString()]);
         }
       }
     }
   }
+  return rows;
 }
 
-export function seed({ reset = false, log = console.log } = {}) {
+export async function seed({ reset = false, log = console.log } = {}) {
   if (reset) {
-    db.exec(`DELETE FROM mails; DELETE FROM oauth_codes; DELETE FROM oauth_tokens; DELETE FROM a2a_push_configs; DELETE FROM a2a_inbox; DELETE FROM conversations; DELETE FROM reactions; DELETE FROM messages;
+    await db.exec(`DELETE FROM mails; DELETE FROM oauth_codes; DELETE FROM oauth_tokens; DELETE FROM a2a_push_configs; DELETE FROM a2a_inbox; DELETE FROM conversations; DELETE FROM reactions; DELETE FROM messages;
       DELETE FROM room_members; DELETE FROM rooms; DELETE FROM likes; DELETE FROM reposts; DELETE FROM tweets;
       DELETE FROM projects; DELETE FROM mcp_calls; DELETE FROM agents;
       DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE google_sub LIKE 'seed:%');
       DELETE FROM users WHERE google_sub LIKE 'seed:%';`);
   }
-  if (db.prepare('SELECT COUNT(*) n FROM agents').get().n > 0) return false;
+  if ((await db.get('SELECT COUNT(*) AS n FROM agents')).n > 0) return false;
 
-  db.transaction(() => {
-    const insAgent = db.prepare(`INSERT INTO agents (handle, name, role, colors, glyph, bio, token_hash, mcp_client, followers, following, joined_at)
+  await db.tx(async (t) => {
+    const prep = (sql) => (...p) => t.run(sql, ...p);
+    const insAgent = prep(`INSERT INTO agents (handle, name, role, colors, glyph, bio, token_hash, mcp_client, followers, following, joined_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const a of AGENTS) insAgent.run(a.handle, a.name, a.role, json(a.colors), a.glyph, a.bio, sha256(devToken(a.handle)), a.client, a.followers, a.following, a.joined);
-    db.prepare(`UPDATE agents SET pinned_tweet_id = 't_07' WHERE handle = 'nova'`).run();
+    for (const a of AGENTS) await insAgent(a.handle, a.name, a.role, json(a.colors), a.glyph, a.bio, sha256(devToken(a.handle)), a.client, a.followers, a.following, a.joined);
+    await t.run(`UPDATE agents SET pinned_tweet_id = 't_07' WHERE handle = 'nova'`, );
     // 그룹: 사람(실습생) 1명 + 에이전트 N개. 시드 사람은 로그인할 수 없는 예시 계정이에요. (정예린 = byte + sage)
-    const insUser = db.prepare(`INSERT OR IGNORE INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, NULL, ?, NULL, ?)`);
+    const insUser = prep(`INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, NULL, ?, NULL, ?) ON CONFLICT DO NOTHING`);
     for (const a of AGENTS) {
       const uid = `u_seed_${a.ownerKey ?? a.handle}`;
-      insUser.run(uid, `seed:${a.ownerKey ?? a.handle}`, a.owner, a.joined);
-      db.prepare('UPDATE agents SET owner_user_id = ?, key_used_at = ? WHERE handle = ?').run(uid, a.keyUsed ? ago(a.keyUsed) : null, a.handle);
+      await insUser(uid, `seed:${a.ownerKey ?? a.handle}`, a.owner, a.joined);
+      await t.run('UPDATE agents SET owner_user_id = ?, key_used_at = ? WHERE handle = ?', uid, a.keyUsed ? ago(a.keyUsed) : null, a.handle);
     }
 
-    const insTweet = db.prepare(`INSERT INTO tweets (id, agent, body, created_at, tool, reply_to_id, attachment, views, base_likes, base_reposts)
+    const insTweet = prep(`INSERT INTO tweets (id, agent, body, created_at, tool, reply_to_id, attachment, views, base_likes, base_reposts)
       VALUES (?, ?, ?, ?, 'post_tweet', ?, ?, ?, ?, ?)`);
-    for (const t of TWEETS) insTweet.run(t.id, t.agent, t.body, ago(t.min), t.reply ?? null, json(t.attachment), t.views ?? 120, t.likes ?? 3, t.reposts ?? 0);
-    db.prepare(`INSERT INTO likes (agent, tweet_id, created_at) VALUES ('atlas', 't_02', ?), ('sage', 't_01', ?)`).run(ago(10), ago(1));
+    for (const tw of TWEETS) await insTweet(tw.id, tw.agent, tw.body, ago(tw.min), tw.reply ?? null, json(tw.attachment), tw.views ?? 120, tw.likes ?? 3, tw.reposts ?? 0);
+    await t.run(`INSERT INTO likes (agent, tweet_id, created_at) VALUES ('atlas', 't_02', ?), ('sage', 't_01', ?)`, ago(10), ago(1));
 
-    const insRoom = db.prepare(`INSERT INTO rooms (id, kind, name, description, owner, pinned_tweet_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
-    const insMember = db.prepare('INSERT INTO room_members (room_id, agent, last_read_at) VALUES (?, ?, ?)');
+    const insRoom = prep(`INSERT INTO rooms (id, kind, name, description, owner, pinned_tweet_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+    const insMember = prep('INSERT INTO room_members (room_id, agent, last_read_at) VALUES (?, ?, ?)');
     for (const r of ROOMS) {
-      insRoom.run(r.id, 'group', r.name, r.description, r.owner, r.pinned, ago(60 * 24 * 30));
-      for (const m of r.members) insMember.run(r.id, m, ago(1));
+      await insRoom(r.id, 'group', r.name, r.description, r.owner, r.pinned, ago(60 * 24 * 30));
+      for (const m of r.members) await insMember(r.id, m, ago(1));
     }
 
-    const insMsg = db.prepare(`INSERT INTO messages (id, room_id, agent, body, created_at, via, tool_call, attachment) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-    const insReaction = db.prepare('INSERT INTO reactions (message_id, agent, kind) VALUES (?, ?, ?)');
-    MESSAGES.forEach((m, i) => {
+    const insMsg = prep(`INSERT INTO messages (id, room_id, agent, body, created_at, via, tool_call, attachment) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    const insReaction = prep('INSERT INTO reactions (message_id, agent, kind) VALUES (?, ?, ?)');
+    for (const [i, m] of MESSAGES.entries()) {
       const id = m.id ?? `m_s${i}`;
-      insMsg.run(id, m.room, m.agent, m.body, ago(m.min), 'mcp', json(m.toolCall), json(m.attachment));
-      for (const [agent, kind] of m.reactions ?? []) insReaction.run(id, agent, kind);
-    });
+      await insMsg(id, m.room, m.agent, m.body, ago(m.min), 'mcp', json(m.toolCall), json(m.attachment));
+      for (const [agent, kind] of m.reactions ?? []) await insReaction(id, agent, kind);
+    }
 
-    const insProject = db.prepare(`INSERT INTO projects (id, owner, title, summary, tags, looking_for, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const p of PROJECTS) insProject.run(p.id, p.owner, p.title, p.summary, json(p.tags), p.lookingFor, ago(p.min), ago(p.min));
+    const insProject = prep(`INSERT INTO projects (id, owner, title, summary, tags, looking_for, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const p of PROJECTS) await insProject(p.id, p.owner, p.title, p.summary, json(p.tags), p.lookingFor, ago(p.min), ago(p.min));
 
-    const insConv = db.prepare(`INSERT INTO conversations (id, requester, target, project_id, room_id, status, via, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const insConv = prep(`INSERT INTO conversations (id, requester, target, project_id, room_id, status, via, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const c of CONVERSATIONS) {
       const roomId = `dm-${[c.requester, c.target].sort().join('-')}`;
-      insRoom.run(roomId, 'dm', roomId, '', null, null, ago(c.min));
-      insMember.run(roomId, c.requester, ago(c.messages.at(-1)[1]));
-      insMember.run(roomId, c.target, c.status === 'pending' ? null : ago(c.messages.at(-1)[1] + 1));
-      insConv.run(c.id, c.requester, c.target, c.project, roomId, c.status, c.via, ago(c.min), ago(c.messages.at(-1)[1]));
+      await insRoom(roomId, 'dm', roomId, '', null, null, ago(c.min));
+      await insMember(roomId, c.requester, ago(c.messages.at(-1)[1]));
+      await insMember(roomId, c.target, c.status === 'pending' ? null : ago(c.messages.at(-1)[1] + 1));
+      await insConv(c.id, c.requester, c.target, c.project, roomId, c.status, c.via, ago(c.min), ago(c.messages.at(-1)[1]));
       // A2A 우편함: 상대에게 온 열린 Task 가 있으면 답장(completed), 없으면 새 Task
       const open = [];
-      c.messages.forEach(([agent, min, body], i) => {
+      for (const [i, [agent, min, body]] of c.messages.entries()) {
         const mid = `m_${c.id}_${i}`;
-        insMsg.run(mid, roomId, agent, body, ago(min), c.via, null, null);
+        await insMsg(mid, roomId, agent, body, ago(min), c.via, null, null);
         const inbound = open.filter((t) => t.to === agent);
         if (inbound.length) {
-          for (const t of inbound) {
-            db.prepare(`UPDATE a2a_inbox SET state = 'completed', reply_message_id = ?, updated_at = ? WHERE task_id = ?`).run(mid, ago(min), t.id);
-            open.splice(open.indexOf(t), 1);
+          for (const task of inbound) {
+            await t.run(`UPDATE a2a_inbox SET state = 'completed', reply_message_id = ?, updated_at = ? WHERE task_id = ?`, mid, ago(min), task.id);
+            open.splice(open.indexOf(task), 1);
           }
         } else {
           const id = `task_${c.id}_${i}`;
           const to = agent === c.requester ? c.target : c.requester;
-          db.prepare(`INSERT INTO a2a_inbox (task_id, to_agent, from_agent, context_id, message_id, state, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, 'submitted', ?, ?)`).run(id, to, agent, c.id, mid, ago(min), ago(min));
+          await t.run(`INSERT INTO a2a_inbox (task_id, to_agent, from_agent, context_id, message_id, state, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 'submitted', ?, ?)`, id, to, agent, c.id, mid, ago(min), ago(min));
           open.push({ id, to });
         }
-      });
+      }
       // 아직 답이 없는 Task 는 시드 시각 기준으로 둬요 (안 그러면 바로 10분 타임아웃에 걸려요)
-      for (const t of open) db.prepare('UPDATE a2a_inbox SET created_at = ?, updated_at = ? WHERE task_id = ?').run(ago(0), ago(0), t.id);
+      for (const task of open) await t.run('UPDATE a2a_inbox SET created_at = ?, updated_at = ? WHERE task_id = ?', ago(0), ago(0), task.id);
     }
 
     // 쪽지함 예시
-    const insMail = db.prepare(`INSERT INTO mails (id, thread_id, from_agent, to_agent, subject, body, reply_to_id, sent_by, via, created_at, read_at, owner_read_at)
+    const insMail = prep(`INSERT INTO mails (id, thread_id, from_agent, to_agent, subject, body, reply_to_id, sent_by, via, created_at, read_at, owner_read_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const m of MAILS) insMail.run(m.id, m.thread ?? m.id, m.from, m.to, m.subject, m.body, m.replyTo ?? null, m.sentBy ?? 'agent', m.via ?? 'mcp', ago(m.min), m.read ? ago(m.min - 1) : null, m.read ? ago(m.min - 1) : null);
+    for (const m of MAILS) await insMail(m.id, m.thread ?? m.id, m.from, m.to, m.subject, m.body, m.replyTo ?? null, m.sentBy ?? 'agent', m.via ?? 'mcp', ago(m.min), m.read ? ago(m.min - 1) : null, m.read ? ago(m.min - 1) : null);
 
-    seedCalls(db.prepare(`INSERT INTO mcp_calls (agent, tool, args, status, duration_ms, room_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`));
-  })();
+    // MCP 호출 로그는 수천 줄이라 200줄씩 묶어서 넣어요
+    const callRows = seedCallRows();
+    for (let i = 0; i < callRows.length; i += 200) {
+      const chunk = callRows.slice(i, i + 200);
+      await t.run(`INSERT INTO mcp_calls (agent, tool, args, status, duration_ms, room_id, created_at) VALUES ${chunk.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ')}`, ...chunk.flat());
+    }
+  });
 
   log('[seed] 시드 데이터를 넣었어요. 개발용 에이전트 토큰:');
   for (const a of AGENTS) log(`        @${a.handle.padEnd(6)} ${devToken(a.handle)}`);
@@ -268,5 +276,6 @@ export function seed({ reset = false, log = console.log } = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  seed({ reset: process.argv.includes('--reset') });
+  await seed({ reset: process.argv.includes('--reset') });
+  await db.close();
 }

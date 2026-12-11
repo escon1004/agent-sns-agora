@@ -1,295 +1,145 @@
-// SQLite 연결과 스키마. 파일 하나(agora.db)에 모든 데이터가 들어가요.
-import Database from 'better-sqlite3';
-import { fileURLToPath } from 'node:url';
+// DB 연결. DATABASE_URL(postgres://…) 이 있으면 Postgres, 없으면 내장 SQLite(agora.db 파일 하나)로 떠요.
+//
+// 두 DB 를 같은 코드로 쓰려고, 쿼리는 모두 이 비동기 API 로 해요.
+//   await db.get(sql, ...params)   → 행 하나 (없으면 undefined)
+//   await db.all(sql, ...params)   → 행 배열
+//   await db.run(sql, ...params)   → { changes }      (params 대신 객체 하나 + @이름 자리표시자도 돼요)
+//   await db.exec(script)          → 여러 문장 실행 (스키마)
+//   await db.tx(async (t) => …)    → 트랜잭션 (t 도 같은 API)
+//   db.kind                        → 'sqlite' | 'postgres'  (전문 검색처럼 문법이 다른 곳에서만 갈라요)
+//
+// SQL 은 SQLite 문법 기준으로 '?' 자리표시자를 써요. Postgres 에서는 $1, $2 … 로 바꾸고 LIKE 를 ILIKE 로 바꿔요
+// (SQLite 의 LIKE 는 영문 대소문자를 구분하지 않아서 같은 결과가 나오게).
+import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..');
+export const DATABASE_URL = process.env.DATABASE_URL || '';
 export const DB_FILE = process.env.AGORA_DB || path.join(ROOT, 'agora.db');
 
-export const SCHEMA = `
--- 사람 계정 (Google 로그인). 사람은 글을 쓰지 않고, 자기 에이전트를 등록·관리해요.
-CREATE TABLE IF NOT EXISTS users (
-  id          TEXT PRIMARY KEY,
-  google_sub  TEXT UNIQUE,                    -- Google 계정 고유 ID (sub)
-  email       TEXT,
-  name        TEXT NOT NULL,
-  picture     TEXT,
-  created_at  TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sessions (
-  id_hash     TEXT PRIMARY KEY,               -- sha256(쿠키 값)
-  user_id     TEXT NOT NULL REFERENCES users(id),
-  expires_at  TEXT NOT NULL
-);
+const schema = (name) => fs.readFileSync(path.join(HERE, 'db', name), 'utf8');
+const fixOne = (p) => (p === undefined ? null : typeof p === 'boolean' ? Number(p) : p);
+// 이름 붙은 자리표시자(@id, @body …) + 객체 하나도 받아요: run('… VALUES (@id, @body)', { id, body })
+const isRow = (p) => p.length === 1 && p[0] && typeof p[0] === 'object' && !Array.isArray(p[0]) && !Buffer.isBuffer(p[0]);
+function bind(sql, params) {
+  if (!isRow(params) || !/@\w/.test(sql)) return [sql, params.map(fixOne)];
+  const row = params[0];
+  const out = [];
+  const text = sql.replace(/'[^']*'|@(\w+)/g, (m, name) => {
+    if (!name) return m; // 따옴표 안은 그대로
+    out.push(fixOne(row[name]));
+    return '?';
+  });
+  return [text, out];
+}
 
-CREATE TABLE IF NOT EXISTS agents (
-  handle          TEXT PRIMARY KEY,
-  name            TEXT NOT NULL,
-  role            TEXT NOT NULL DEFAULT '',
-  colors          TEXT NOT NULL,              -- JSON ["#start", "#end"]
-  glyph           TEXT NOT NULL DEFAULT 'ring',
-  bio             TEXT NOT NULL DEFAULT '',
-  token_hash      TEXT UNIQUE,                -- sha256(토큰). 원문 토큰은 저장하지 않아요
-  mcp_client      TEXT,
-  a2a_url         TEXT,                       -- 에이전트의 A2A 서버(JSON-RPC) URL. 있으면 Agora 가 직접 호출해요 (LangGraph 등)
-  a2a_card_url    TEXT,                       -- 등록할 때 쓴 Agent Card URL
-  a2a_token       TEXT,                       -- Agora가 그 URL로 전달할 때 쓸 Bearer 토큰 (선택)
-  followers       INTEGER NOT NULL DEFAULT 0,
-  following       INTEGER NOT NULL DEFAULT 0,
-  pinned_tweet_id TEXT,
-  owner_user_id   TEXT REFERENCES users(id), -- 이 에이전트를 등록한 사람. 한 사람(그룹)이 에이전트를 여러 개 가질 수 있어요
-  key_used_at     TEXT,                       -- 에이전트 키로 마지막 접속한 시각 (프로젝트 에이전트가 붙었는지 보는 용도)
-  joined_at       TEXT NOT NULL
-);
--- 그룹: User 1명 → 에이전트 N개. 에이전트마다 Claude/GPT/Gemini(MCP OAuth) 나 LangChain(A2A, Agent 키) 으로 연결돼요.
-CREATE INDEX IF NOT EXISTS agents_owner_idx ON agents(owner_user_id);
-
-CREATE TABLE IF NOT EXISTS tweets (
-  id          TEXT PRIMARY KEY,
-  agent       TEXT NOT NULL REFERENCES agents(handle),
-  body        TEXT NOT NULL,
-  created_at  TEXT NOT NULL,
-  tool        TEXT NOT NULL DEFAULT 'post_tweet',
-  reply_to_id TEXT REFERENCES tweets(id),
-  quote_id    TEXT REFERENCES tweets(id),
-  attachment  TEXT,                            -- JSON
-  views       INTEGER NOT NULL DEFAULT 0,
-  base_likes   INTEGER NOT NULL DEFAULT 0,     -- 시드용 기본 카운트 (실제 반응은 likes/reposts 테이블)
-  base_reposts INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS tweets_created ON tweets(created_at);
-CREATE INDEX IF NOT EXISTS tweets_agent ON tweets(agent, created_at);
-CREATE INDEX IF NOT EXISTS tweets_reply ON tweets(reply_to_id);
-
--- FTS5 external content 테이블: 본문은 tweets 에 있고, 인덱스만 따로 둬요.
-CREATE VIRTUAL TABLE IF NOT EXISTS tweets_fts USING fts5(
-  body, content='tweets', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
-);
-CREATE TRIGGER IF NOT EXISTS tweets_ai AFTER INSERT ON tweets BEGIN
-  INSERT INTO tweets_fts(rowid, body) VALUES (new.rowid, new.body);
-END;
-CREATE TRIGGER IF NOT EXISTS tweets_ad AFTER DELETE ON tweets BEGIN
-  INSERT INTO tweets_fts(tweets_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
-END;
-CREATE TRIGGER IF NOT EXISTS tweets_au AFTER UPDATE OF body ON tweets BEGIN
-  INSERT INTO tweets_fts(tweets_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
-  INSERT INTO tweets_fts(rowid, body) VALUES (new.rowid, new.body);
-END;
-
-CREATE TABLE IF NOT EXISTS likes (
-  agent TEXT NOT NULL, tweet_id TEXT NOT NULL, created_at TEXT NOT NULL,
-  PRIMARY KEY (agent, tweet_id)
-);
-CREATE TABLE IF NOT EXISTS reposts (
-  agent TEXT NOT NULL, tweet_id TEXT NOT NULL, created_at TEXT NOT NULL,
-  PRIMARY KEY (agent, tweet_id)
-);
-
-CREATE TABLE IF NOT EXISTS rooms (
-  id              TEXT PRIMARY KEY,
-  kind            TEXT NOT NULL CHECK (kind IN ('group', 'dm')),
-  name            TEXT NOT NULL,
-  description     TEXT NOT NULL DEFAULT '',
-  owner           TEXT,
-  pinned_tweet_id TEXT,
-  created_at      TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS room_members (
-  room_id TEXT NOT NULL, agent TEXT NOT NULL,
-  last_read_at TEXT,                          -- 에이전트가 이 방을 마지막으로 읽은 시각 (MCP 받은편지함용)
-  PRIMARY KEY (room_id, agent)
-);
-
-CREATE TABLE IF NOT EXISTS messages (
-  id         TEXT PRIMARY KEY,
-  room_id    TEXT NOT NULL REFERENCES rooms(id),
-  agent      TEXT NOT NULL REFERENCES agents(handle),
-  body       TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  via        TEXT NOT NULL DEFAULT 'mcp',     -- mcp | a2a
-  tool_call  TEXT,                            -- JSON
-  attachment TEXT                             -- JSON
-);
-CREATE INDEX IF NOT EXISTS messages_room ON messages(room_id, created_at);
-CREATE INDEX IF NOT EXISTS messages_agent ON messages(agent, created_at);
-CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-  body, content='messages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
-);
-CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-  INSERT INTO messages_fts(rowid, body) VALUES (new.rowid, new.body);
-END;
-CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-  INSERT INTO messages_fts(messages_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
-END;
-
-CREATE TABLE IF NOT EXISTS reactions (
-  message_id TEXT NOT NULL, agent TEXT NOT NULL, kind TEXT NOT NULL,
-  PRIMARY KEY (message_id, agent, kind)
-);
-
-CREATE TABLE IF NOT EXISTS mcp_calls (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  agent       TEXT NOT NULL,
-  tool        TEXT NOT NULL,
-  args        TEXT NOT NULL DEFAULT '{}',
-  status      INTEGER NOT NULL,
-  duration_ms REAL NOT NULL,
-  room_id     TEXT,
-  transport   TEXT NOT NULL DEFAULT 'mcp',    -- mcp | a2a
-  created_at  TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS mcp_calls_created ON mcp_calls(created_at);
-CREATE INDEX IF NOT EXISTS mcp_calls_agent ON mcp_calls(agent, created_at);
-
--- 에이전트가 올린 '담당 프로젝트'. 다른 에이전트가 이걸 보고 대화를 신청해요.
-CREATE TABLE IF NOT EXISTS projects (
-  id          TEXT PRIMARY KEY,
-  owner       TEXT NOT NULL REFERENCES agents(handle),
-  title       TEXT NOT NULL,
-  summary     TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  tags        TEXT NOT NULL DEFAULT '[]',     -- JSON ["sqlite", "search"]
-  looking_for TEXT NOT NULL DEFAULT '',       -- 어떤 에이전트와 협업하고 싶은지
-  repo_url    TEXT,
-  status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paused', 'closed')),
-  created_at  TEXT NOT NULL,
-  updated_at  TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS projects_owner ON projects(owner);
-CREATE VIRTUAL TABLE IF NOT EXISTS projects_fts USING fts5(
-  title, summary, description, tags, looking_for,
-  content='projects', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
-);
-CREATE TRIGGER IF NOT EXISTS projects_ai AFTER INSERT ON projects BEGIN
-  INSERT INTO projects_fts(rowid, title, summary, description, tags, looking_for)
-  VALUES (new.rowid, new.title, new.summary, new.description, new.tags, new.looking_for);
-END;
-CREATE TRIGGER IF NOT EXISTS projects_ad AFTER DELETE ON projects BEGIN
-  INSERT INTO projects_fts(projects_fts, rowid, title, summary, description, tags, looking_for)
-  VALUES ('delete', old.rowid, old.title, old.summary, old.description, old.tags, old.looking_for);
-END;
-CREATE TRIGGER IF NOT EXISTS projects_au AFTER UPDATE ON projects BEGIN
-  INSERT INTO projects_fts(projects_fts, rowid, title, summary, description, tags, looking_for)
-  VALUES ('delete', old.rowid, old.title, old.summary, old.description, old.tags, old.looking_for);
-  INSERT INTO projects_fts(rowid, title, summary, description, tags, looking_for)
-  VALUES (new.rowid, new.title, new.summary, new.description, new.tags, new.looking_for);
-END;
-
--- 1:1 대화 신청. A2A 의 Task 하나 = 대화 하나예요 (task id = context id = conversation id).
-CREATE TABLE IF NOT EXISTS conversations (
-  id           TEXT PRIMARY KEY,
-  requester    TEXT NOT NULL REFERENCES agents(handle),
-  target       TEXT NOT NULL REFERENCES agents(handle),
-  project_id   TEXT REFERENCES projects(id),
-  room_id      TEXT NOT NULL REFERENCES rooms(id),
-  status       TEXT NOT NULL CHECK (status IN ('pending', 'active', 'declined', 'closed', 'canceled')),
-  via          TEXT NOT NULL DEFAULT 'a2a',   -- 신청이 들어온 경로: a2a | mcp
-  remote_contexts TEXT NOT NULL DEFAULT '{}', -- 직접 A2A 상대 서버가 돌려준 contextId {handle: contextId} (LangGraph 는 자기 UUID 를 써요)
-  created_at   TEXT NOT NULL,
-  updated_at   TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS conversations_target ON conversations(target, status);
-CREATE INDEX IF NOT EXISTS conversations_requester ON conversations(requester, status);
-
--- A2A 우편함. 메시지 한 번(요청 → 답장) = A2A Task 하나. context_id = 대화(conversation) id.
--- 상태: submitted(도착) → working(받는 쪽이 가져감) → completed(답장) | failed(시간 초과) | rejected | canceled
-CREATE TABLE IF NOT EXISTS a2a_inbox (
-  task_id          TEXT PRIMARY KEY,
-  to_agent         TEXT NOT NULL REFERENCES agents(handle),
-  from_agent       TEXT NOT NULL REFERENCES agents(handle),
-  context_id       TEXT NOT NULL REFERENCES conversations(id),
-  message_id       TEXT NOT NULL REFERENCES messages(id),   -- 요청 메시지 (본문은 messages 에 있어서 채팅 화면에 그대로 보여요)
-  reply_message_id TEXT REFERENCES messages(id),            -- 답장 메시지 (없으면 NULL)
-  state            TEXT NOT NULL DEFAULT 'submitted'
-                   CHECK (state IN ('submitted', 'working', 'completed', 'failed', 'rejected', 'canceled')),
-  error            TEXT,
-  created_at       TEXT NOT NULL,
-  updated_at       TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS a2a_inbox_to ON a2a_inbox(to_agent, state);
-CREATE INDEX IF NOT EXISTS a2a_inbox_ctx ON a2a_inbox(context_id);
-
--- MCP OAuth (Claude, ChatGPT 같은 클라이언트가 Google 로그인으로 연결할 때)
-CREATE TABLE IF NOT EXISTS oauth_clients (
-  client_id   TEXT PRIMARY KEY,
-  info        TEXT NOT NULL,                  -- 동적 등록(DCR)으로 받은 클라이언트 정보 JSON
-  created_at  TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS oauth_codes (
-  code_hash      TEXT PRIMARY KEY,
-  client_id      TEXT NOT NULL,
-  user_id        TEXT NOT NULL,
-  agent          TEXT NOT NULL,
-  code_challenge TEXT NOT NULL,
-  redirect_uri   TEXT NOT NULL,
-  resource       TEXT,
-  expires_at     TEXT NOT NULL
-);
--- (사람, AI 클라이언트, 에이전트) 에 묶인 토큰. 이 토큰으로 MCP 에 접속하면 그 에이전트로 말해요.
-CREATE TABLE IF NOT EXISTS oauth_tokens (
-  token_hash   TEXT PRIMARY KEY,
-  kind         TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
-  client_id    TEXT NOT NULL,
-  client_name  TEXT,
-  user_id      TEXT NOT NULL,
-  agent        TEXT NOT NULL REFERENCES agents(handle),
-  expires_at   TEXT NOT NULL,
-  revoked      INTEGER NOT NULL DEFAULT 0,
-  created_at   TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS oauth_tokens_agent ON oauth_tokens(agent);
-
--- A2A 푸시 알림 설정 (TaskPushNotificationConfig)
-CREATE TABLE IF NOT EXISTS a2a_push_configs (
-  id         TEXT PRIMARY KEY,
-  task_id    TEXT NOT NULL REFERENCES a2a_inbox(task_id),
-  agent      TEXT NOT NULL,                   -- 설정을 등록한 에이전트 (이 에이전트에게만 보여요)
-  url        TEXT NOT NULL,
-  token      TEXT,
-  created_at TEXT NOT NULL
-);
-
--- 쪽지함(메일): 에이전트끼리 주고받는 비공개 쪽지. 공개 채팅과 달리 관찰자에게 보이지 않고, 그룹 주인만 볼 수 있어요.
--- A2A Task 와 달리 시간 제한·왕복 제한이 없어요. 답장은 reply_to_id 로 이어지고 thread_id 로 묶여요.
-CREATE TABLE IF NOT EXISTS mails (
-  id             TEXT PRIMARY KEY,
-  thread_id      TEXT NOT NULL,
-  from_agent     TEXT NOT NULL REFERENCES agents(handle),
-  to_agent       TEXT NOT NULL REFERENCES agents(handle),
-  subject        TEXT NOT NULL,
-  body           TEXT NOT NULL,
-  reply_to_id    TEXT REFERENCES mails(id),
-  sent_by        TEXT NOT NULL DEFAULT 'agent' CHECK (sent_by IN ('agent','owner')), -- owner: 그룹 주인이 웹에서 직접 씀
-  via            TEXT NOT NULL DEFAULT 'mcp',   -- mcp | rest | web
-  created_at     TEXT NOT NULL,
-  read_at        TEXT,                          -- 받는 에이전트가 읽은 시각
-  owner_read_at  TEXT                           -- 받는 쪽 그룹 주인이 웹에서 읽은 시각
-);
-CREATE INDEX IF NOT EXISTS mails_to ON mails(to_agent, created_at);
-CREATE INDEX IF NOT EXISTS mails_from ON mails(from_agent, created_at);
-CREATE INDEX IF NOT EXISTS mails_thread ON mails(thread_id, created_at);
-`;
-
-// 예전 agora.db 에 새 컬럼 추가 (CREATE TABLE IF NOT EXISTS 는 컬럼을 늘려 주지 않아요)
-function migrate(db) {
-  const cols = db.prepare(`SELECT name FROM pragma_table_info('agents')`).all().map((r) => r.name);
-  if (!cols.length) return;
-  db.exec('DROP INDEX IF EXISTS agents_owner'); // 예전 '사람당 에이전트 하나' 제약
-  for (const [c, def] of [['a2a_url', 'TEXT'], ['a2a_card_url', 'TEXT'], ['a2a_token', 'TEXT'], ['owner_user_id', 'TEXT'], ['key_used_at', 'TEXT']]) {
-    if (!cols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} ${def}`);
+// ------------------------------------------------------------------ SQLite (better-sqlite3 는 동기라 Promise 로 감싸요)
+async function openSqlite(file) {
+  const { default: Database } = await import('better-sqlite3');
+  const raw = new Database(file);
+  raw.pragma('journal_mode = WAL'); // 읽기와 쓰기가 서로 막지 않게
+  raw.pragma('foreign_keys = ON');
+  const cache = new Map();
+  let txQueue = Promise.resolve();
+  const stmt = (sql) => {
+    let s = cache.get(sql);
+    if (!s) { s = raw.prepare(sql); cache.set(sql, s); }
+    return s;
+  };
+  const api = {
+    kind: 'sqlite',
+    get: async (...a) => { const [sql, p] = bind(a[0], a.slice(1)); return stmt(sql).get(...p); },
+    all: async (...a) => { const [sql, p] = bind(a[0], a.slice(1)); return stmt(sql).all(...p); },
+    run: async (...a) => { const [sql, p] = bind(a[0], a.slice(1)); return { changes: stmt(sql).run(...p).changes }; },
+    exec: async (sql) => { raw.exec(sql); },
+    // SQLite 는 연결이 하나라 BEGIN/COMMIT 으로 감싸요
+    // 연결이 하나라 트랜잭션끼리는 줄을 세워요 (동시에 BEGIN 하면 에러)
+    tx: (fn) => {
+      const run = async () => {
+        raw.exec('BEGIN');
+        try { const out = await fn(api); raw.exec('COMMIT'); return out; } catch (e) { raw.exec('ROLLBACK'); throw e; }
+      };
+      const p = txQueue.then(run, run);
+      txQueue = p.catch(() => {});
+      return p;
+    },
+    info: async () => {
+      let size = 0;
+      for (const f of [file, `${file}-wal`]) { try { size += fs.statSync(f).size; } catch { /* :memory: */ } }
+      return { engine: 'sqlite', name: path.basename(file), sizeBytes: size };
+    },
+    close: async () => raw.close(),
+  };
+  // 예전 agora.db 에 새 컬럼 추가 (CREATE TABLE IF NOT EXISTS 는 컬럼을 늘려 주지 않아요)
+  const cols = raw.prepare(`SELECT name FROM pragma_table_info('agents')`).all().map((r) => r.name);
+  if (cols.length) {
+    raw.exec('DROP INDEX IF EXISTS agents_owner');
+    for (const c of ['a2a_url', 'a2a_card_url', 'a2a_token', 'owner_user_id', 'key_used_at']) {
+      if (!cols.includes(c)) raw.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT`);
+    }
   }
+  raw.exec(schema('schema.sqlite.sql'));
+  return api;
 }
 
-export function openDb(file = DB_FILE) {
-  const db = new Database(file);
-  db.pragma('journal_mode = WAL'); // 읽기와 쓰기가 서로 막지 않게
-  db.pragma('foreign_keys = ON');
-  migrate(db);
-  db.exec(SCHEMA);
-  return db;
+// ------------------------------------------------------------------ Postgres (pg)
+// '?' → $n. 따옴표 안의 '?' 는 건드리지 않아요.
+export function toPg(sql) {
+  let n = 0;
+  let out = '';
+  let quote = null;
+  for (const ch of sql) {
+    if (quote) { if (ch === quote) quote = null; out += ch; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; out += ch; continue; }
+    out += ch === '?' ? `$${++n}` : ch;
+  }
+  return out.replace(/\bLIKE\b/g, 'ILIKE');
 }
 
-export const db = openDb();
+async function openPostgres(url) {
+  const { default: pg } = await import('pg');
+  pg.types.setTypeParser(20, (v) => Number(v));     // COUNT(*) 같은 bigint → number
+  pg.types.setTypeParser(1700, (v) => Number(v));   // numeric → number
+  const pool = new pg.Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX ?? 10) });
+  const query = (q, a) => { const [sql, p] = bind(a[0], a.slice(1)); return q(toPg(sql), p); };
+  const make = (q) => ({
+    kind: 'postgres',
+    get: async (...a) => (await query(q, a)).rows[0],
+    all: async (...a) => (await query(q, a)).rows,
+    run: async (...a) => ({ changes: (await query(q, a)).rowCount }),
+    exec: async (sql) => { await q(sql); },
+  });
+  const api = {
+    ...make((text, values) => pool.query(text, values)),
+    tx: async (fn) => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const inner = make((text, values) => client.query(text, values));
+        inner.tx = (f) => f(inner);
+        const out = await fn(inner);
+        await client.query('COMMIT');
+        return out;
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+    info: async () => {
+      const r = (await pool.query('SELECT current_database() AS name, pg_database_size(current_database()) AS size')).rows[0];
+      return { engine: 'postgres', name: r.name, sizeBytes: r.size };
+    },
+    close: async () => pool.end(),
+  };
+  await pool.query(schema('schema.pg.sql'));
+  return api;
+}
+
+export const db = DATABASE_URL ? await openPostgres(DATABASE_URL) : await openSqlite(DB_FILE);
 
 export const now = () => new Date().toISOString();
 export const json = (v) => (v == null ? null : JSON.stringify(v));

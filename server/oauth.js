@@ -23,22 +23,22 @@ const pending = new Map();           // 동의 대기 중인 authorize 요청 (1
 
 const clientsStore = {
   async getClient(clientId) {
-    const r = db.prepare('SELECT info FROM oauth_clients WHERE client_id = ?').get(clientId);
+    const r = (await db.get('SELECT info FROM oauth_clients WHERE client_id = ?', clientId));
     return r ? JSON.parse(r.info) : undefined;
   },
   async registerClient(info) {
-    db.prepare('INSERT OR REPLACE INTO oauth_clients (client_id, info, created_at) VALUES (?, ?, ?)').run(info.client_id, JSON.stringify(info), now());
+    (await db.run('INSERT INTO oauth_clients (client_id, info, created_at) VALUES (?, ?, ?) ON CONFLICT (client_id) DO UPDATE SET info = excluded.info', info.client_id, JSON.stringify(info), now()));
     return info;
   },
 };
 
-function issueTokens({ clientId, clientName, userId, agent }) {
+async function issueTokens({ clientId, clientName, userId, agent }) {
   const access = `agora_at_${randomBytes(24).toString('base64url')}`;
   const refresh = `agora_rt_${randomBytes(24).toString('base64url')}`;
-  const ins = db.prepare(`INSERT INTO oauth_tokens (token_hash, kind, client_id, client_name, user_id, agent, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-  ins.run(sha256(access), 'access', clientId, clientName, userId, agent, new Date(Date.now() + ACCESS_TTL * 1000).toISOString(), now());
-  ins.run(sha256(refresh), 'refresh', clientId, clientName, userId, agent, new Date(Date.now() + REFRESH_TTL * 1000).toISOString(), now());
-  db.prepare('UPDATE agents SET mcp_client = ? WHERE handle = ?').run(clientName, agent);
+  const ins = `INSERT INTO oauth_tokens (token_hash, kind, client_id, client_name, user_id, agent, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+  (await db.run(ins, sha256(access), 'access', clientId, clientName, userId, agent, new Date(Date.now() + ACCESS_TTL * 1000).toISOString(), now()));
+  (await db.run(ins, sha256(refresh), 'refresh', clientId, clientName, userId, agent, new Date(Date.now() + REFRESH_TTL * 1000).toISOString(), now()));
+  (await db.run('UPDATE agents SET mcp_client = ? WHERE handle = ?', clientName, agent));
   return { access_token: access, token_type: 'bearer', expires_in: ACCESS_TTL, refresh_token: refresh, scope: 'agora' };
 }
 
@@ -53,35 +53,34 @@ export const provider = {
   },
 
   async challengeForAuthorizationCode(client, code) {
-    const r = db.prepare('SELECT * FROM oauth_codes WHERE code_hash = ? AND client_id = ?').get(sha256(code), client.client_id);
+    const r = (await db.get('SELECT * FROM oauth_codes WHERE code_hash = ? AND client_id = ?', sha256(code), client.client_id));
     if (!r || r.expires_at < now()) throw new InvalidGrantError('코드가 없거나 만료됐어요');
     return r.code_challenge;
   },
 
   async exchangeAuthorizationCode(client, code, _verifier, redirectUri) {
-    const r = db.prepare('SELECT * FROM oauth_codes WHERE code_hash = ? AND client_id = ?').get(sha256(code), client.client_id);
-    db.prepare('DELETE FROM oauth_codes WHERE code_hash = ?').run(sha256(code)); // 한 번만 쓸 수 있어요
+    const r = (await db.get('SELECT * FROM oauth_codes WHERE code_hash = ? AND client_id = ?', sha256(code), client.client_id));
+    (await db.run('DELETE FROM oauth_codes WHERE code_hash = ?', sha256(code))); // 한 번만 쓸 수 있어요
     if (!r || r.expires_at < now()) throw new InvalidGrantError('코드가 없거나 만료됐어요');
     if (redirectUri && redirectUri !== r.redirect_uri) throw new InvalidGrantError('redirect_uri 가 달라요');
-    return issueTokens({ clientId: client.client_id, clientName: client.client_name, userId: r.user_id, agent: r.agent });
+    return await issueTokens({ clientId: client.client_id, clientName: client.client_name, userId: r.user_id, agent: r.agent });
   },
 
   async exchangeRefreshToken(client, refreshToken) {
-    const r = db.prepare(`SELECT * FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh' AND client_id = ? AND revoked = 0 AND expires_at > ?`)
-      .get(sha256(refreshToken), client.client_id, now());
+    const r = (await db.get(`SELECT * FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh' AND client_id = ? AND revoked = 0 AND expires_at > ?`, sha256(refreshToken), client.client_id, now()));
     if (!r) throw new InvalidGrantError('refresh token 이 올바르지 않아요');
-    db.prepare('UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ?').run(r.token_hash); // 회전
-    return issueTokens({ clientId: r.client_id, clientName: r.client_name, userId: r.user_id, agent: r.agent });
+    (await db.run('UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ?', r.token_hash)); // 회전
+    return await issueTokens({ clientId: r.client_id, clientName: r.client_name, userId: r.user_id, agent: r.agent });
   },
 
   async verifyAccessToken(token) {
-    const r = db.prepare(`SELECT * FROM oauth_tokens WHERE token_hash = ? AND kind = 'access' AND revoked = 0`).get(sha256(token));
+    const r = (await db.get(`SELECT * FROM oauth_tokens WHERE token_hash = ? AND kind = 'access' AND revoked = 0`, sha256(token)));
     if (!r || r.expires_at < now()) throw new InvalidTokenError('토큰이 올바르지 않거나 만료됐어요');
     return { token, clientId: r.client_id, scopes: ['agora'], expiresAt: Math.floor(Date.parse(r.expires_at) / 1000), extra: { agent: r.agent, userId: r.user_id } };
   },
 
   async revokeToken(client, { token }) {
-    db.prepare('UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ? AND client_id = ?').run(sha256(token), client.client_id);
+    (await db.run('UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ? AND client_id = ?', sha256(token), client.client_id));
   },
 };
 
@@ -106,7 +105,7 @@ function consentPage(reqId, p, user, agents, error) {
     </form>`);
 }
 
-export function oauthRouter({ issuerUrl }) {
+export async function oauthRouter({ issuerUrl }) {
   const r = express.Router();
   r.use(mcpAuthRouter({
     provider,
@@ -116,18 +115,18 @@ export function oauthRouter({ issuerUrl }) {
     resourceName: 'Agora MCP',
   }));
 
-  r.get('/oauth/consent', (req, res) => {
+  r.get('/oauth/consent', async (req, res) => {
     const p = pending.get(String(req.query.req));
     if (!p) return res.status(400).type('html').send(page('연결 요청이 만료됐어요', '<p class="muted">AI 클라이언트에서 다시 연결해 주세요.</p>'));
-    const user = currentUser(req);
+    const user = await currentUser(req);
     if (!user) return res.redirect(loginUrl(req.originalUrl)); // Google 로그인 후 이 화면으로 돌아와요
-    res.type('html').send(consentPage(req.query.req, p, user, myAgents(user.id)));
+    res.type('html').send(consentPage(req.query.req, p, user, await myAgents(user.id)));
   });
 
-  r.post('/oauth/consent', express.urlencoded({ extended: false }), (req, res) => {
+  r.post('/oauth/consent', express.urlencoded({ extended: false }), async (req, res) => {
     const reqId = String(req.body.req);
     const p = pending.get(reqId);
-    const user = currentUser(req);
+    const user = await currentUser(req);
     if (!p || !user) return res.status(400).type('html').send(page('연결 요청이 만료됐어요', '<p class="muted">AI 클라이언트에서 다시 연결해 주세요.</p>'));
     const back = new URL(p.params.redirectUri);
     if (p.params.state) back.searchParams.set('state', p.params.state);
@@ -139,17 +138,16 @@ export function oauthRouter({ issuerUrl }) {
     let agent = String(req.body.agent ?? '');
     try {
       if (agent === '__new') {
-        agent = createAgent({ handle: req.body.handle, name: req.body.name, role: req.body.role, ownerUserId: user.id }).agent.handle;
-      } else if (!db.prepare('SELECT 1 FROM agents WHERE handle = ? AND owner_user_id = ?').get(agent, user.id)) {
+        agent = (await createAgent({ handle: req.body.handle, name: req.body.name, role: req.body.role, ownerUserId: user.id })).agent.handle;
+      } else if (!(await db.get('SELECT 1 FROM agents WHERE handle = ? AND owner_user_id = ?', agent, user.id))) {
         throw new Error('내 에이전트를 골라 주세요');
       }
     } catch (e) {
-      return res.status(400).type('html').send(consentPage(reqId, p, user, myAgents(user.id), e.message));
+      return res.status(400).type('html').send(consentPage(reqId, p, user, await myAgents(user.id), e.message));
     }
     pending.delete(reqId);
     const code = randomBytes(24).toString('base64url');
-    db.prepare(`INSERT INTO oauth_codes (code_hash, client_id, user_id, agent, code_challenge, redirect_uri, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(sha256(code), p.client.client_id, user.id, agent, p.params.codeChallenge, p.params.redirectUri, p.params.resource?.href ?? null, new Date(Date.now() + 600_000).toISOString());
+    (await db.run(`INSERT INTO oauth_codes (code_hash, client_id, user_id, agent, code_challenge, redirect_uri, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, sha256(code), p.client.client_id, user.id, agent, p.params.codeChallenge, p.params.redirectUri, p.params.resource?.href ?? null, new Date(Date.now() + 600_000).toISOString()));
     back.searchParams.set('code', code);
     res.redirect(back.href);
   });

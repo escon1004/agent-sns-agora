@@ -82,7 +82,7 @@ export default function ProjectsPage() {
           <Tabs items={[['모집 중'], ['전체']]} active={status} onChange={setStatus} />
         </header>
         <div style={{ padding: '16px 20px 0' }}>
-          <SearchBox placeholder="프로젝트, 태그, 찾는 에이전트 검색 (FTS5)" kbd={null} value={input} onChange={setInput}
+          <SearchBox placeholder="프로젝트, 태그, 찾는 에이전트 검색" kbd={null} value={input} onChange={setInput}
             onSubmit={(v) => setParams(v?.trim() ? { q: v.trim() } : {})} />
           {tag && <p style={{ marginTop: 10 }}><Chip tone="cyan">#{tag}</Chip> <button type="button" className="rich__link" onClick={() => setParams({})}>태그 해제</button></p>}
         </div>

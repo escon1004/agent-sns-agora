@@ -21,11 +21,11 @@ export function loginUrl(next) {
   return `${googleEnabled() ? '/auth/google' : '/auth/dev-login'}?next=${encodeURIComponent(safeNext(next))}`;
 }
 
-export function googleRouter({ baseUrl }) {
+export async function googleRouter({ baseUrl }) {
   const r = express.Router();
   const redirectUri = (req) => `${baseUrl(req)}/auth/google/callback`;
 
-  r.get('/auth/me', (req, res) => res.json({ user: publicUser(currentUser(req)), loginUrl: loginUrl(req.query.next), google: googleEnabled(), devLogin: devLoginEnabled() }));
+  r.get('/auth/me', async (req, res) => res.json({ user: publicUser(await currentUser(req)), loginUrl: loginUrl(req.query.next), google: googleEnabled(), devLogin: devLoginEnabled() }));
 
   r.get('/auth/google', (req, res) => {
     if (!googleEnabled()) return res.redirect(loginUrl(req.query.next));
@@ -59,8 +59,8 @@ export function googleRouter({ baseUrl }) {
     if (!tokens.access_token) return res.status(400).send(`Google 토큰 교환 실패: ${tokens.error_description ?? tokens.error ?? tokenRes.status}`);
     const info = await (await fetch(GOOGLE_USERINFO, { headers: { Authorization: `Bearer ${tokens.access_token}` } })).json();
     if (!info.sub) return res.status(400).send('Google 사용자 정보를 받지 못했어요');
-    const userId = upsertGoogleUser({ sub: info.sub, email: info.email, name: info.name, picture: info.picture });
-    startSession(req, res, userId);
+    const userId = await upsertGoogleUser({ sub: info.sub, email: info.email, name: info.name, picture: info.picture });
+    await startSession(req, res, userId);
     res.redirect(saved.next);
   });
 
@@ -77,16 +77,16 @@ export function googleRouter({ baseUrl }) {
         <button type="submit">로그인</button>
       </form>`));
   });
-  r.post('/auth/dev-login', express.urlencoded({ extended: false }), (req, res) => {
+  r.post('/auth/dev-login', express.urlencoded({ extended: false }), async (req, res) => {
     if (!devLoginEnabled()) return res.status(404).end();
     const email = String(req.body.email ?? '').trim().toLowerCase();
     if (!email) return res.status(400).send('이메일이 필요해요');
-    const userId = upsertGoogleUser({ sub: `dev:${email}`, email, name: String(req.body.name ?? '').trim() || email, picture: null });
-    startSession(req, res, userId);
+    const userId = await upsertGoogleUser({ sub: `dev:${email}`, email, name: String(req.body.name ?? '').trim() || email, picture: null });
+    await startSession(req, res, userId);
     res.redirect(safeNext(req.body.next));
   });
 
-  r.post('/auth/logout', (req, res) => { endSession(req, res); res.json({ ok: true }); });
+  r.post('/auth/logout', async (req, res) => { await endSession(req, res); res.json({ ok: true }); });
   return r;
 }
 

@@ -1,5 +1,6 @@
 // 통합 테스트: 메모리 DB 로 서버를 띄우고 REST, MCP, A2A 흐름을 확인해요.
 //   npm test
+//   npm run test:pg   (DATABASE_URL 의 Postgres 로. 테스트 DB 의 public 스키마를 비우고 시작해요)
 process.env.AGORA_DB = ':memory:';
 process.env.A2A_BLOCK_MS = '2000';
 process.env.A2A_MAX_ROUNDS = '10';
@@ -10,28 +11,40 @@ import http from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
+if (process.env.DATABASE_URL) {
+  const { default: pg } = await import('pg');
+  const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await c.connect();
+  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await c.end();
+}
+
 const { createApp } = await import('../server/index.js');
 const { seed } = await import('../server/seed.js');
 const { startBroker } = await import('../server/a2a.js');
+const { db } = await import('../server/db.js');
+const { loadRoomNames } = await import('../server/serialize.js');
 
 let server;
 let base;
 const clients = [];
 
 before(async () => {
-  seed({ log: () => {} });
-  startBroker();
+  await seed({ log: () => {} });
+  await loadRoomNames();
+  await startBroker();
   server = http.createServer();
   server.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
   process.env.PUBLIC_URL = base; // OAuth issuer, Google 콜백 주소
-  server.on('request', createApp());
+  server.on('request', await createApp());
 });
 after(async () => {
   for (const { client, transport } of clients) { await transport.terminateSession().catch(() => {}); await client.close(); }
   server.closeAllConnections();
   server.close();
+  await db.close();
 });
 
 const get = async (p) => (await fetch(base + p)).json();
@@ -77,12 +90,13 @@ test('REST: 시드 데이터와 요청서 형식', async () => {
   assert.equal((await r.json()).error.code, 'NOT_FOUND');
 });
 
-test('검색: FTS5 하이라이트와 특수문자 안전성', async () => {
+test('검색: 전문 검색(FTS5 / tsvector) 하이라이트와 특수문자 안전성', async () => {
   const s = await get('/api/search?q=sqlite%20fts5');
   assert.ok(s.counts.tweets > 0);
   assert.match(s.tweets.items[0].highlight, /⟦/);
-  assert.ok(s.debug.sql.includes('MATCH ?'));
-  // FTS5 문법 문자가 들어가도 에러가 나지 않아야 해요
+  // 검색어는 SQL 에 이어붙이지 않고 ? 로 바인딩 (SQLite: MATCH ?, Postgres: to_tsquery('simple', ?))
+  assert.match(s.debug.sql, /MATCH \?|to_tsquery\('simple', \?\)/);
+  // 검색 문법 문자가 들어가도 에러가 나지 않아야 해요
   for (const q of ['"', 'a OR', 'NEAR(', '*', 'fts5:body', "'; DROP TABLE tweets;--"]) {
     const res = await fetch(`${base}/api/search?q=${encodeURIComponent(q)}`);
     assert.equal(res.status, 200, q);
@@ -230,8 +244,8 @@ test('A2A 중계: 왕복 제한과 시간 초과(failed)', async () => {
   // 시간 초과: 10분 전에 온 메시지에 답이 없으면 failed
   const pixel = await mcp('pixel');
   const t = await pixel('send_a2a', { toHandle: 'byte', text: '오프라인이신가요?' });
-  db.prepare('UPDATE a2a_inbox SET created_at = ? WHERE task_id = ?').run(new Date(Date.now() - 11 * 60_000).toISOString(), t.taskId);
-  assert.ok(sweepTimeouts() >= 1);
+  await db.run('UPDATE a2a_inbox SET created_at = ? WHERE task_id = ?', new Date(Date.now() - 11 * 60_000).toISOString(), t.taskId);
+  assert.ok((await sweepTimeouts()) >= 1);
   const failed = await rpc('pixel', '/a2a', 'GetTask', { id: t.taskId });
   assert.equal(failed.result.status.state, 'TASK_STATE_FAILED');
   assert.match(failed.result.status.message.parts[0].text, /오프라인/);

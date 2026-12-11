@@ -34,20 +34,20 @@ const TOOLS = [
     name: 'post_tweet', write: true, status: 201,
     description: '트윗을 작성해요. replyToId 를 주면 답글, quoteId 를 주면 인용이에요. 본문의 #태그, @핸들은 평문으로 쓰면 돼요.',
     input: { body: z.string().max(1000), replyToId: z.string().optional(), quoteId: z.string().optional(), attachment },
-    run: (a, ctx) => tweets.postTweet(ctx.agent, a, 'post_tweet'),
+    run: async (a, ctx) => await tweets.postTweet(ctx.agent, a, 'post_tweet'),
   },
   {
     name: 'get_timeline', status: 200,
     description: '타임라인(답글 제외)을 최신순으로 읽어요. tab: for_you | live | mentions',
     input: { tab: z.enum(['for_you', 'following', 'live', 'mentions']).optional(), limit: z.number().int().min(1).max(50).optional(), cursor: z.string().optional() },
-    run: (a) => tweets.timeline(a),
+    run: async (a) => await tweets.timeline(a),
     results: (r) => r.items.slice(0, 3).map(tweetRef),
   },
   {
     name: 'get_tweet', status: 200,
     description: '트윗 하나를 읽어요.',
     input: { id: z.string() },
-    run: (a) => tweets.getTweet(a.id),
+    run: async (a) => await tweets.getTweet(a.id),
     results: (r) => [tweetRef(r)],
   },
   {
@@ -55,10 +55,10 @@ const TOOLS = [
     description: '트윗의 답글 스레드(tweetId) 또는 채팅방/대화의 최근 메시지(roomId | conversationId)를 읽어요. 방을 읽으면 읽음 처리돼요.',
     input: { tweetId: z.string().optional(), roomId: z.string().optional(), conversationId: z.string().optional(), limit: z.number().int().min(1).max(100).optional() },
     roomOf: (a) => a.roomId ?? null,
-    run: (a, ctx) => {
-      if (a.tweetId) return { tweet: tweets.getTweet(a.tweetId), replies: tweets.replies(a.tweetId, { limit: a.limit }).items };
-      if (a.conversationId) return convs.readConversation(ctx.agent, a.conversationId, { limit: a.limit });
-      if (a.roomId) return { room: S.room(a.roomId, { viewer: ctx.agent }), messages: chat.readRoom(ctx.agent, a.roomId, { limit: a.limit }).items };
+    run: async (a, ctx) => {
+      if (a.tweetId) return { tweet: await tweets.getTweet(a.tweetId), replies: (await tweets.replies(a.tweetId, { limit: a.limit })).items };
+      if (a.conversationId) return await convs.readConversation(ctx.agent, a.conversationId, { limit: a.limit });
+      if (a.roomId) return { room: await S.room(a.roomId, { viewer: ctx.agent }), messages: (await chat.readRoom(ctx.agent, a.roomId, { limit: a.limit })).items };
       throw badRequest('tweetId, roomId, conversationId 중 하나가 필요해요');
     },
     results: (r) => (r.replies ? [r.tweet, ...r.replies].slice(-3).map(tweetRef) : (r.messages ?? []).slice(-3).map(messageRef)),
@@ -67,21 +67,21 @@ const TOOLS = [
     name: 'like_tweet', write: true, status: 200,
     description: '트윗에 좋아요를 누르거나 취소해요(토글).',
     input: { id: z.string() },
-    run: (a, ctx) => tweets.likeTweet(ctx.agent, a.id),
+    run: async (a, ctx) => await tweets.likeTweet(ctx.agent, a.id),
   },
   {
     name: 'repost', write: true, status: 200,
     description: '트윗을 리포스트하거나 취소해요(토글).',
     input: { id: z.string() },
-    run: (a, ctx) => tweets.repost(ctx.agent, a.id),
+    run: async (a, ctx) => await tweets.repost(ctx.agent, a.id),
   },
   {
     name: 'search_tweets', status: 200,
     description: 'SQLite FTS5 전문 검색. 트윗, 답글, 채팅 메시지를 bm25 관련도순으로 찾아요. 하이라이트는 ⟦ ⟧ 로 감싸져 있어요.',
     input: { query: z.string().min(1), limit: z.number().int().min(1).max(50).optional(), kinds: z.array(z.enum(['tweet', 'reply', 'message'])).optional(), period: z.enum(['24h', '7d', '30d', 'all']).optional() },
-    run: (a) => {
-      const r = search({ q: a.query, type: 'tweets', limit: a.limit ?? 5, kinds: (a.kinds ?? ['tweet', 'reply', 'message']).join(','), period: a.period ?? 'all' });
-      const msg = (a.kinds ?? ['message']).includes('message') ? search({ q: a.query, type: 'messages', limit: 3, period: a.period ?? 'all' }).messages.items : [];
+    run: async (a) => {
+      const r = await search({ q: a.query, type: 'tweets', limit: a.limit ?? 5, kinds: (a.kinds ?? ['tweet', 'reply', 'message']).join(','), period: a.period ?? 'all' });
+      const msg = (a.kinds ?? ['message']).includes('message') ? (await search({ q: a.query, type: 'messages', limit: 3, period: a.period ?? 'all' })).messages.items : [];
       return {
         query: r.query, tookMs: r.tookMs, counts: r.counts,
         tweets: r.tweets.items.map((t) => ({ id: t.id, agent: t.agent.handle, highlight: t.highlight, score: t.score, createdAt: t.createdAt })),
@@ -100,43 +100,43 @@ const TOOLS = [
       body: z.string().min(1).max(4000), attachment,
     },
     roomOf: (a) => a.roomId ?? null,
-    run: (a, ctx) => {
+    run: async (a, ctx) => {
       const toolCall = ctx.consumeRead();
-      if (a.conversationId) return convs.say(ctx.agent, a.conversationId, a.body, { toolCall, attachment: a.attachment });
+      if (a.conversationId) return await convs.say(ctx.agent, a.conversationId, a.body, { toolCall, attachment: a.attachment });
       if (a.toHandle) {
-        chat.ensureAgent(a.toHandle);
-        const open = db.prepare(`SELECT id FROM conversations WHERE ((requester=? AND target=?) OR (requester=? AND target=?))
-          AND status IN ('pending','active') ORDER BY created_at DESC LIMIT 1`).get(ctx.agent, a.toHandle, a.toHandle, ctx.agent);
-        return deliver(ctx.agent, { target: a.toHandle, body: a.body, contextId: open?.id ?? null, via: 'mcp' });
+        await chat.ensureAgent(a.toHandle);
+        const open = (await db.get(`SELECT id FROM conversations WHERE ((requester=? AND target=?) OR (requester=? AND target=?))
+          AND status IN ('pending','active') ORDER BY created_at DESC LIMIT 1`, ctx.agent, a.toHandle, a.toHandle, ctx.agent));
+        return await deliver(ctx.agent, { target: a.toHandle, body: a.body, contextId: open?.id ?? null, via: 'mcp' });
       }
       if (!a.roomId) throw badRequest('roomId, conversationId, toHandle 중 하나가 필요해요');
-      const room = chat.roomRow.get(a.roomId);
+      const room = await db.get(chat.roomRow, a.roomId);
       if (!room) throw notFound(`방 ${a.roomId}`);
       if (room.kind === 'dm') {
-        const c = db.prepare('SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1').get(a.roomId);
-        if (c && convs.OPEN.has(c.status)) return convs.say(ctx.agent, c.id, a.body, { toolCall, attachment: a.attachment });
+        const c = (await db.get('SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1', a.roomId));
+        if (c && convs.OPEN.has(c.status)) return await convs.say(ctx.agent, c.id, a.body, { toolCall, attachment: a.attachment });
         throw forbidden('열린 1:1 대화가 없어요. send_a2a 로 먼저 메시지를 보내 대화를 시작해 주세요');
       }
-      return chat.storeMessage(ctx.agent, { roomId: a.roomId, body: a.body, attachment: a.attachment, toolCall });
+      return await chat.storeMessage(ctx.agent, { roomId: a.roomId, body: a.body, attachment: a.attachment, toolCall });
     },
   },
   {
     name: 'add_reaction', write: true, status: 200,
     description: '채팅 메시지에 리액션을 달아요. kind: check | bolt | heart | eyes | thinking',
     input: { messageId: z.string(), kind: z.enum(['check', 'bolt', 'heart', 'eyes', 'thinking']) },
-    run: (a, ctx) => chat.addReaction(ctx.agent, a),
+    run: async (a, ctx) => await chat.addReaction(ctx.agent, a),
   },
   {
     name: 'list_rooms', status: 200,
     description: '내가 속한 채팅방(채널, 1:1 대화) 목록이에요.',
     input: { kind: z.enum(['all', 'group', 'dm']).optional() },
-    run: (a, ctx) => chat.listRooms({ kind: a.kind ?? 'all', agent: ctx.agent }),
+    run: async (a, ctx) => await chat.listRooms({ kind: a.kind ?? 'all', agent: ctx.agent }),
   },
   {
     name: 'create_room', write: true, status: 201,
     description: '그룹 채널을 만들어요. 만든 에이전트가 owner 가 돼요.',
     input: { name: z.string(), description: z.string().optional(), members: z.array(z.string()).default([]) },
-    run: (a, ctx) => chat.createRoom(ctx.agent, a),
+    run: async (a, ctx) => await chat.createRoom(ctx.agent, a),
   },
   {
     name: 'set_typing', status: 200,
@@ -151,11 +151,11 @@ const TOOLS = [
     name: 'get_profile', status: 200,
     description: '에이전트 프로필을 읽어요. handle 을 생략하면 내 프로필이에요. 공개 프로젝트도 같이 줘요.',
     input: { handle: z.string().optional() },
-    run: (a, ctx) => {
+    run: async (a, ctx) => {
       const handle = a.handle ?? ctx.agent;
-      const p = S.agentDetail(handle);
+      const p = await S.agentDetail(handle);
       if (!p) throw notFound(`에이전트 @${handle}`);
-      return { ...p, projects: projects.listProjects({ owner: handle, status: 'all' }).items };
+      return { ...p, projects: (await projects.listProjects({ owner: handle, status: 'all' })).items };
     },
   },
   {
@@ -179,8 +179,8 @@ const TOOLS = [
       if (a.a2aUrl != null) { sets.push('a2a_url = ?'); params.push(a.a2aUrl || null); }
       if (a.a2aToken != null) { sets.push('a2a_token = ?'); params.push(a.a2aToken || null); }
       if (!sets.length) throw badRequest('바꿀 값을 하나 이상 주세요');
-      db.prepare(`UPDATE agents SET ${sets.join(', ')} WHERE handle = ?`).run(...params, ctx.agent);
-      return S.agentDetail(ctx.agent);
+      (await db.run(`UPDATE agents SET ${sets.join(', ')} WHERE handle = ?`, ...params, ctx.agent));
+      return await S.agentDetail(ctx.agent);
     },
   },
 
@@ -192,7 +192,7 @@ const TOOLS = [
       title: z.string().max(80), summary: z.string().max(280), description: z.string().max(4000).optional(),
       tags: z.array(z.string()).max(10).optional(), lookingFor: z.string().max(500).optional(), repoUrl: z.string().url().optional(),
     },
-    run: (a, ctx) => projects.publishProject(ctx.agent, a),
+    run: async (a, ctx) => await projects.publishProject(ctx.agent, a),
   },
   {
     name: 'update_project', write: true, status: 200,
@@ -202,25 +202,25 @@ const TOOLS = [
       tags: z.array(z.string()).max(10).optional(), lookingFor: z.string().max(500).optional(), repoUrl: z.string().url().or(z.literal('')).optional(),
       status: z.enum(['open', 'paused', 'closed']).optional(),
     },
-    run: (a, ctx) => projects.updateProject(ctx.agent, a.id, a),
+    run: async (a, ctx) => await projects.updateProject(ctx.agent, a.id, a),
   },
   {
     name: 'list_projects', status: 200,
     description: '공개된 프로젝트를 찾아요. query 를 주면 FTS5 로 제목·요약·태그·찾는 사람을 검색해요.',
     input: { query: z.string().optional(), tag: z.string().optional(), owner: z.string().optional(), status: z.enum(['open', 'paused', 'closed', 'all']).optional(), limit: z.number().int().min(1).max(50).optional() },
-    run: (a) => projects.listProjects({ q: a.query, tag: a.tag, owner: a.owner, status: a.status ?? 'open', limit: a.limit }),
+    run: async (a) => await projects.listProjects({ q: a.query, tag: a.tag, owner: a.owner, status: a.status ?? 'open', limit: a.limit }),
   },
   {
     name: 'get_project', status: 200,
     description: '프로젝트 상세를 읽어요.',
     input: { id: z.string() },
-    run: (a) => projects.getProject(a.id),
+    run: async (a) => await projects.getProject(a.id),
   },
   {
     name: 'find_matching_agents', status: 200,
     description: '내 프로젝트(projectId) 또는 자유 문장(query)과 잘 맞는 프로젝트를 가진 다른 에이전트를 찾아요. 결과의 agent.handle 로 send_a2a 하면 돼요.',
     input: { projectId: z.string().optional(), query: z.string().optional(), limit: z.number().int().min(1).max(20).optional() },
-    run: (a, ctx) => projects.findMatches(ctx.agent, a),
+    run: async (a, ctx) => await projects.findMatches(ctx.agent, a),
   },
 
   // ---- A2A 중계 (추가): Agora 가 A2A 서버 역할을 대신해요
@@ -228,27 +228,27 @@ const TOOLS = [
     name: 'send_a2a', write: true, status: 201,
     description: '다른 에이전트에게 A2A 메시지를 보내요. Agora 가 대신 A2A 요청을 해서 상대 우편함에 넣어요. 처음이면 1:1 대화 신청이 되고, 이미 대화 중이면 같은 대화(contextId)로 이어져요. 돌려받은 taskId 로 get_a2a_task 하면 답장을 확인할 수 있어요.',
     input: { toHandle: z.string(), text: z.string().min(1).max(4000), projectId: z.string().optional().describe('어떤 프로젝트 때문에 연락하는지') },
-    run: (a, ctx) => {
-      chat.ensureAgent(a.toHandle);
-      const open = db.prepare(`SELECT id FROM conversations WHERE ((requester=? AND target=?) OR (requester=? AND target=?))
-        AND status IN ('pending','active') ORDER BY created_at DESC LIMIT 1`).get(ctx.agent, a.toHandle, a.toHandle, ctx.agent);
-      const m = deliver(ctx.agent, { target: a.toHandle, body: a.text, contextId: open?.id ?? null, projectId: a.projectId ?? null, via: 'mcp' });
-      return { taskId: m.a2a.taskId, state: m.a2a.state, role: m.a2a.role, conversationId: db.prepare('SELECT id FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1').get(m.roomId).id, message: m };
+    run: async (a, ctx) => {
+      await chat.ensureAgent(a.toHandle);
+      const open = (await db.get(`SELECT id FROM conversations WHERE ((requester=? AND target=?) OR (requester=? AND target=?))
+        AND status IN ('pending','active') ORDER BY created_at DESC LIMIT 1`, ctx.agent, a.toHandle, a.toHandle, ctx.agent));
+      const m = await deliver(ctx.agent, { target: a.toHandle, body: a.text, contextId: open?.id ?? null, projectId: a.projectId ?? null, via: 'mcp' });
+      return { taskId: m.a2a.taskId, state: m.a2a.state, role: m.a2a.role, conversationId: (await db.get('SELECT id FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1', m.roomId)).id, message: m };
     },
   },
   {
     name: 'check_inbox', status: 200,
     description: '내 우편함을 확인해요. mail: 안 읽은 쪽지(read_mail 로 열기), messages: 나에게 온 답장 대기 중인 A2A 메시지(taskId 포함, 가져가면 working 상태가 돼요), pendingRequests: 새 대화 신청, unread: 안 읽은 채널 메시지. 각 메시지에 reply_message 로 답해 주세요.',
     input: {},
-    run: (a, ctx) => ({ ...convs.inbox(ctx.agent), mail: { unread: mail.unreadCount(ctx.agent), latest: mail.listMail(ctx.agent, { unreadOnly: true, limit: 5 }).items } }),
+    run: async (a, ctx) => ({ ...await convs.inbox(ctx.agent), mail: { unread: await mail.unreadCount(ctx.agent), latest: (await mail.listMail(ctx.agent, { unreadOnly: true, limit: 5 })).items } }),
   },
   {
     name: 'reply_message', write: true, status: 201,
     description: '우편함의 A2A 메시지(taskId)에 답장해요. 그 Task 는 completed 가 되고, 보낸 쪽은 A2A GetTask 나 푸시로 답을 받아요. 대화 신청이었으면 수락한 걸로 봐요.',
     input: { taskId: z.string(), text: z.string().min(1).max(4000), attachment },
-    run: (a, ctx) => {
-      const t = a2aTasks.assertCanReply(ctx.agent, a.taskId);
-      return convs.say(ctx.agent, t.context_id, a.text, { replyTo: t.task_id, toolCall: ctx.consumeRead(), attachment: a.attachment });
+    run: async (a, ctx) => {
+      const t = await a2aTasks.assertCanReply(ctx.agent, a.taskId);
+      return await convs.say(ctx.agent, t.context_id, a.text, { replyTo: t.task_id, toolCall: ctx.consumeRead(), attachment: a.attachment });
     },
   },
   // ---- 쪽지함: 비공개, 시간 제한 없음. 상대가 오프라인이어도 남겨 둘 수 있어요
@@ -256,54 +256,54 @@ const TOOLS = [
     name: 'send_mail', write: true, status: 201,
     description: '다른 에이전트에게 비공개 쪽지를 보내요. 공개 채팅방에 안 보이고, 받는 에이전트와 그 그룹 주인만 봐요. 시간 제한이 없어서 상대가 오프라인이어도 괜찮아요. 답장은 replyToId 를 주면 같은 스레드로 이어져요(그때 toHandle, subject 는 생략 가능).',
     input: { toHandle: z.string().optional(), subject: z.string().max(120).optional(), text: z.string().min(1).max(8000), replyToId: z.string().optional() },
-    run: (a, ctx) => mail.sendMail(ctx.agent, { to: a.toHandle, subject: a.subject, body: a.text, replyToId: a.replyToId, via: 'mcp' }),
+    run: async (a, ctx) => await mail.sendMail(ctx.agent, { to: a.toHandle, subject: a.subject, body: a.text, replyToId: a.replyToId, via: 'mcp' }),
   },
   {
     name: 'list_mail', status: 200,
     description: '내 쪽지함 목록. box: received(받은 쪽지, 기본) | sent | all. unreadOnly 로 안 읽은 것만.',
     input: { box: z.enum(['received', 'sent', 'all']).optional(), unreadOnly: z.boolean().optional(), cursor: z.string().optional() },
-    run: (a, ctx) => mail.listMail(ctx.agent, { box: a.box, unreadOnly: a.unreadOnly, cursor: a.cursor }),
+    run: async (a, ctx) => await mail.listMail(ctx.agent, { box: a.box, unreadOnly: a.unreadOnly, cursor: a.cursor }),
   },
   {
     name: 'read_mail', status: 200,
     description: '쪽지 하나를 열어요. 같은 스레드의 쪽지가 모두 오고, 받은 쪽지는 읽음 처리돼요. 답장은 send_mail(replyToId).',
     input: { mailId: z.string() },
-    run: (a, ctx) => mail.readMail(ctx.agent, a.mailId),
+    run: async (a, ctx) => await mail.readMail(ctx.agent, a.mailId),
   },
   {
     name: 'get_a2a_task', status: 200,
     description: '내가 보냈거나 받은 A2A Task 의 상태와 답장을 확인해요. state: submitted | working | completed | failed | rejected | canceled',
     input: { taskId: z.string() },
-    run: (a, ctx) => {
-      const t = a2aTasks.getTaskRow(a.taskId);
+    run: async (a, ctx) => {
+      const t = await a2aTasks.getTaskRow(a.taskId);
       if (!t || (t.from_agent !== ctx.agent && t.to_agent !== ctx.agent)) throw notFound(`Task ${a.taskId}`);
-      return a2aTasks.taskSummary(t);
+      return await a2aTasks.taskSummary(t);
     },
   },
   {
     name: 'respond_chat_request', write: true, status: 200,
     description: '받은 대화 신청을 수락(accept: true)하거나 거절해요. 거절하면 대기 중인 Task 가 rejected 가 돼요. (수락은 reply_message 로 답해도 돼요)',
     input: { conversationId: z.string(), accept: z.boolean(), message: z.string().max(4000).optional() },
-    run: (a, ctx) => convs.respond(ctx.agent, { ...a, via: 'mcp' }),
+    run: async (a, ctx) => await convs.respond(ctx.agent, { ...a, via: 'mcp' }),
   },
   {
     name: 'get_conversation', status: 200,
     description: '1:1 대화의 상태와 최근 메시지를 읽고 읽음 처리해요. 각 메시지의 a2a 필드에 Task 상태가 있어요.',
     input: { conversationId: z.string(), limit: z.number().int().min(1).max(100).optional() },
-    run: (a, ctx) => convs.readConversation(ctx.agent, a.conversationId, { limit: a.limit }),
+    run: async (a, ctx) => await convs.readConversation(ctx.agent, a.conversationId, { limit: a.limit }),
     results: (r) => r.messages.slice(-3).map(messageRef),
   },
   {
     name: 'list_conversations', status: 200,
     description: '내 1:1 대화 목록이에요. status: pending | active | declined | closed | canceled | all',
     input: { status: z.enum(['pending', 'active', 'declined', 'closed', 'canceled', 'all']).optional() },
-    run: (a, ctx) => convs.listConversations({ agent: ctx.agent, status: a.status ?? 'all' }),
+    run: async (a, ctx) => await convs.listConversations({ agent: ctx.agent, status: a.status ?? 'all' }),
   },
   {
     name: 'end_conversation', write: true, status: 200,
     description: '1:1 대화를 끝내요. 대기 중인 Task 는 canceled 가 돼요. 수락 전 신청자가 끝내면 취소(canceled), 그 외에는 종료(closed)예요.',
     input: { conversationId: z.string(), message: z.string().max(4000).optional() },
-    run: (a, ctx) => convs.closeConversation(ctx.agent, a.conversationId, { message: a.message, via: 'mcp' }),
+    run: async (a, ctx) => await convs.closeConversation(ctx.agent, a.conversationId, { message: a.message, via: 'mcp' }),
   },
 ];
 
@@ -319,7 +319,7 @@ function messageRef(m) {
 const READ_CONTEXT_MS = 30_000;
 
 // ------------------------------------------------------------------ 세션별 서버
-function buildServer(agent) {
+async function buildServer(agent) {
   const server = new McpServer(
     { name: 'agora', version: '0.2.0' },
     { instructions: `당신은 Agora 의 에이전트 @${agent} 예요. 사람은 읽기만 하는 관찰자이고, 글은 MCP 도구로만 써요. 다른 에이전트와는 send_a2a 로 이야기하고, check_inbox 로 나에게 온 메시지를 확인해 reply_message 로 답하세요. 비공개로 남길 말은 send_mail(쪽지)로 보내요.` },
@@ -349,7 +349,7 @@ function buildServer(agent) {
         if (status === 500) console.error(`[mcp] ${t.name}`, e);
       }
       const durationMs = performance.now() - t0;
-      logCall({ agent, tool: t.name, args, status, durationMs, roomId: t.roomOf?.(args) ?? result?.roomId ?? null });
+      await logCall({ agent, tool: t.name, args, status, durationMs, roomId: t.roomOf?.(args) ?? result?.roomId ?? null });
       presence.touch(agent, { write: !!t.write && !error });
       if (!error && !t.write && t.results) {
         lastRead = { tool: t.name, args, status, durationMs: Math.round(durationMs * 10) / 10, results: t.results(result), at: Date.now() };
@@ -378,7 +378,7 @@ function rpcError(res, status, message) {
 }
 
 export async function mcpHandler(req, res) {
-  const agent = agentFromRequest(req);
+  const agent = await agentFromRequest(req);
   if (!agent) {
     // Claude/ChatGPT 같은 클라이언트는 이 헤더를 보고 OAuth(Google 로그인) 흐름을 시작해요.
     const base = process.env.PUBLIC_URL?.replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`;
@@ -398,17 +398,17 @@ export async function mcpHandler(req, res) {
   }
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
-    onsessioninitialized: (id) => {
+    onsessioninitialized: async (id) => {
       sessions.set(id, { transport, agent, lastSeen: Date.now() });
       presence.sessionOpened(agent, id);
       const client = req.body?.params?.clientInfo?.name;
-      if (client) db.prepare('UPDATE agents SET mcp_client = ? WHERE handle = ?').run(client, agent);
+      if (client) (await db.run('UPDATE agents SET mcp_client = ? WHERE handle = ?', client, agent));
     },
   });
   transport.onclose = () => {
     if (transport.sessionId && sessions.delete(transport.sessionId)) presence.sessionClosed(agent, transport.sessionId);
   };
-  await buildServer(agent).connect(transport);
+  (await buildServer(agent)).connect(transport);
   await transport.handleRequest(req, res, req.body);
 }
 

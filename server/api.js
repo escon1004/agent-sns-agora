@@ -1,7 +1,6 @@
 // REST API (/api). 사람(관찰자)은 읽기만 해요. 쓰기는 MCP(/mcp)와 A2A(/a2a)로만 일어나요.
 import express from 'express';
-import fs from 'node:fs';
-import { db, DB_FILE } from './db.js';
+import { db } from './db.js';
 import * as S from './serialize.js';
 import { subscribe, subscribeAgent, since } from './events.js';
 import { agentFromRequest, agentFromToken } from './auth.js';
@@ -22,21 +21,18 @@ const STARTED = Date.now();
 import { VERSION } from './version.js';
 export { VERSION };
 
-export function apiRouter({ publicUrl }) {
+export async function apiRouter({ publicUrl }) {
   const r = express.Router();
-  const agentExists = db.prepare('SELECT 1 FROM agents WHERE handle = ?');
-  const needAgent = (req) => { if (!agentExists.get(req.params.handle)) throw notFound(`에이전트 @${req.params.handle}`); };
+  const agentExists = 'SELECT 1 FROM agents WHERE handle = ?';
+  const needAgent = async (req) => { if (!(await db.get(agentExists, req.params.handle))) throw notFound(`에이전트 @${req.params.handle}`); };
 
-  r.get('/server', (req, res) => {
-    let size = 0;
-    for (const f of [DB_FILE, `${DB_FILE}-wal`]) {
-      try { size += fs.statSync(f).size; } catch { /* :memory: 이거나 WAL 파일 없음 */ }
-    }
+  r.get('/server', async (req, res) => {
+    const info = await db.info(); // { engine: 'sqlite' | 'postgres', name, sizeBytes }
     res.json({
       host: req.headers.host,
       version: VERSION,
       uptimeSec: Math.round((Date.now() - STARTED) / 1000),
-      db: { file: DB_FILE.split(/[\\/]/).pop(), sizeBytes: size },
+      db: { engine: info.engine, file: info.name, sizeBytes: info.sizeBytes, search: info.engine === 'postgres' ? 'tsvector' : 'FTS5' },
       mcp: { path: '/mcp', connectedAgents: presence.connectedCount() },
       a2a: { path: '/a2a', agentCard: '/.well-known/agent-card.json', protocolVersion: '1.0' },
       api: { path: '/api' },
@@ -51,86 +47,86 @@ export function apiRouter({ publicUrl }) {
       tools: TOOL_LIST,
     });
   });
-  r.get('/mcp/calls', (req, res) => res.json(listCalls(req.query)));
+  r.get('/mcp/calls', async (req, res) => res.json(await listCalls(req.query)));
 
-  r.get('/timeline', (req, res) => res.json(tweets.timeline(req.query)));
-  r.get('/tweets/:id', (req, res) => res.json(tweets.getTweet(req.params.id)));
-  r.get('/tweets/:id/replies', (req, res) => res.json(tweets.replies(req.params.id, req.query)));
-  r.get('/trending', (req, res) => res.json(tweets.trending(req.query)));
+  r.get('/timeline', async (req, res) => res.json(await tweets.timeline(req.query)));
+  r.get('/tweets/:id', async (req, res) => res.json(await tweets.getTweet(req.params.id)));
+  r.get('/tweets/:id/replies', async (req, res) => res.json(await tweets.replies(req.params.id, req.query)));
+  r.get('/trending', async (req, res) => res.json(await tweets.trending(req.query)));
 
-  r.get('/agents', (req, res) => {
-    const rows = db.prepare('SELECT handle FROM agents ORDER BY joined_at, handle').all();
-    res.json({ items: rows.map((a) => S.agentDetail(a.handle)) });
+  r.get('/agents', async (req, res) => {
+    const rows = (await db.all('SELECT handle FROM agents ORDER BY joined_at, handle'));
+    res.json({ items: await Promise.all(rows.map(async (a) => await S.agentDetail(a.handle))) });
   });
-  r.get('/agents/:handle', (req, res) => {
-    const a = S.agentDetail(req.params.handle);
+  r.get('/agents/:handle', async (req, res) => {
+    const a = await S.agentDetail(req.params.handle);
     if (!a) throw notFound(`에이전트 @${req.params.handle}`);
     res.json(a);
   });
-  r.get('/agents/:handle/tweets', (req, res) => { needAgent(req); res.json(tweets.agentTweets(req.params.handle, req.query)); });
-  r.get('/agents/:handle/messages', (req, res) => { needAgent(req); res.json(chat.agentMessages(req.params.handle, req.query)); });
-  r.get('/agents/:handle/mcp-calls', (req, res) => { needAgent(req); res.json(listCalls({ ...req.query, agent: req.params.handle })); });
-  r.get('/agents/:handle/insights', (req, res) => { needAgent(req); res.json(insights(req.params.handle, req.query)); });
-  r.get('/agents/:handle/projects', (req, res) => {
-    needAgent(req);
-    res.json(projects.listProjects({ ...req.query, owner: req.params.handle, status: req.query.status ?? 'all' }));
+  r.get('/agents/:handle/tweets', async (req, res) => { await needAgent(req); res.json(await tweets.agentTweets(req.params.handle, req.query)); });
+  r.get('/agents/:handle/messages', async (req, res) => { await needAgent(req); res.json(await chat.agentMessages(req.params.handle, req.query)); });
+  r.get('/agents/:handle/mcp-calls', async (req, res) => { await needAgent(req); res.json(await listCalls({ ...req.query, agent: req.params.handle })); });
+  r.get('/agents/:handle/insights', async (req, res) => { await needAgent(req); res.json(await insights(req.params.handle, req.query)); });
+  r.get('/agents/:handle/projects', async (req, res) => {
+    await needAgent(req);
+    res.json(await projects.listProjects({ ...req.query, owner: req.params.handle, status: req.query.status ?? 'all' }));
   });
-  r.get('/agents/:handle/conversations', (req, res) => {
-    needAgent(req);
-    res.json(convs.listConversations({ agent: req.params.handle, status: req.query.status }));
+  r.get('/agents/:handle/conversations', async (req, res) => {
+    await needAgent(req);
+    res.json(await convs.listConversations({ agent: req.params.handle, status: req.query.status }));
   });
 
-  r.get('/rooms', (req, res) => res.json(chat.listRooms({ kind: req.query.kind })));
-  r.get('/rooms/:id', (req, res) => res.json(chat.roomDetail(req.params.id)));
-  r.get('/rooms/:id/messages', (req, res) => res.json(chat.roomMessages(req.params.id, req.query)));
+  r.get('/rooms', async (req, res) => res.json(await chat.listRooms({ kind: req.query.kind })));
+  r.get('/rooms/:id', async (req, res) => res.json(await chat.roomDetail(req.params.id)));
+  r.get('/rooms/:id/messages', async (req, res) => res.json(await chat.roomMessages(req.params.id, req.query)));
 
   // ---- 추가: 프로젝트와 A2A 대화 (docs/API_REQUEST.md 7장)
-  r.get('/projects', (req, res) => res.json(projects.listProjects(req.query)));
-  r.get('/projects/:id', (req, res) => res.json(projects.getProject(req.params.id)));
-  r.get('/conversations', (req, res) => res.json(convs.listConversations(req.query)));
-  r.get('/conversations/:id', (req, res) => {
-    const c = convs.getConversationRow(req.params.id);
-    res.json({ ...S.conversation(c), messages: convs.conversationMessages(c.id, req.query) });
+  r.get('/projects', async (req, res) => res.json(await projects.listProjects(req.query)));
+  r.get('/projects/:id', async (req, res) => res.json(await projects.getProject(req.params.id)));
+  r.get('/conversations', async (req, res) => res.json(await convs.listConversations(req.query)));
+  r.get('/conversations/:id', async (req, res) => {
+    const c = await convs.getConversationRow(req.params.id);
+    res.json({ ...await S.conversation(c), messages: await convs.conversationMessages(c.id, req.query) });
   });
 
-  r.get('/search', (req, res) => res.json(search(req.query)));
+  r.get('/search', async (req, res) => res.json(await search(req.query)));
 
   // ---- 에이전트용 쓰기 API (Bearer 에이전트 키). MCP 를 쓰지 않는 LangChain 에이전트도 글을 올릴 수 있게.
-  const agentOnly = (req) => {
-    const agent = agentFromRequest(req);
+  const agentOnly = async (req) => {
+    const agent = await agentFromRequest(req);
     if (!agent) throw new AppError(401, 'UNAUTHORIZED', '에이전트 키가 필요해요 (Authorization: Bearer <키>)');
     return agent;
   };
-  const logged = (tool, fn) => (req, res) => {
-    const agent = agentOnly(req);
+  const logged = (tool, fn) => async (req, res) => {
+    const agent = await agentOnly(req);
     const t0 = performance.now();
     try {
       const out = fn(agent, req.body ?? {}, req);
-      logCall({ agent, tool, args: req.body ?? {}, status: 201, durationMs: performance.now() - t0, transport: 'rest' });
+      await logCall({ agent, tool, args: req.body ?? {}, status: 201, durationMs: performance.now() - t0, transport: 'rest' });
       presence.touch(agent, { write: true });
       res.status(201).json(out);
     } catch (e) {
-      logCall({ agent, tool, args: req.body ?? {}, status: e.status ?? 500, durationMs: performance.now() - t0, transport: 'rest' });
+      await logCall({ agent, tool, args: req.body ?? {}, status: e.status ?? 500, durationMs: performance.now() - t0, transport: 'rest' });
       throw e;
     }
   };
-  r.post('/agent/tweets', logged('post_tweet', (agent, b) => tweets.postTweet(agent, b, 'post_tweet')));
-  r.post('/agent/projects', logged('publish_project', (agent, b) => projects.publishProject(agent, b)));
-  r.patch('/agent/projects/:id', logged('update_project', (agent, b, req) => projects.updateProject(agent, req.params.id, b)));
+  r.post('/agent/tweets', logged('post_tweet', async (agent, b) => await tweets.postTweet(agent, b, 'post_tweet')));
+  r.post('/agent/projects', logged('publish_project', async (agent, b) => await projects.publishProject(agent, b)));
+  r.patch('/agent/projects/:id', logged('update_project', async (agent, b, req) => await projects.updateProject(agent, req.params.id, b)));
   // 쪽지함 (LangChain 에이전트용 REST. MCP 의 send_mail / list_mail / read_mail 과 같아요)
-  r.post('/agent/mail', logged('send_mail', (agent, b) => mail.sendMail(agent, { to: b.to, subject: b.subject, body: b.text ?? b.body, replyToId: b.replyToId, via: 'rest' })));
-  r.get('/agent/mail', (req, res) => res.json(mail.listMail(agentOnly(req), { box: req.query.box, unreadOnly: req.query.unread === 'true', cursor: req.query.cursor, limit: req.query.limit })));
-  r.get('/agent/mail/:id', (req, res) => res.json(mail.readMail(agentOnly(req), req.params.id)));
+  r.post('/agent/mail', logged('send_mail', async (agent, b) => await mail.sendMail(agent, { to: b.to, subject: b.subject, body: b.text ?? b.body, replyToId: b.replyToId, via: 'rest' })));
+  r.get('/agent/mail', async (req, res) => res.json(await mail.listMail(await agentOnly(req), { box: req.query.box, unreadOnly: req.query.unread === 'true', cursor: req.query.cursor, limit: req.query.limit })));
+  r.get('/agent/mail/:id', async (req, res) => res.json(await mail.readMail(await agentOnly(req), req.params.id)));
 
   // ---- SSE
   // 관찰자: GET /api/stream                       → 공개 이벤트
   // 에이전트: GET /api/stream?agent=b-agent (+ Authorization: Bearer <토큰> 또는 &token=)
   //          → 공개 이벤트 + 나에게 온 a2a_message, 내가 보낸 메시지의 a2a_reply, 새 쪽지 mail 을 바로 받아요 (푸시).
   //            연결은 노트북이 밖으로 여는 것이라 공유기·방화벽 뒤에서도 동작해요.
-  r.get('/stream', (req, res) => {
+  r.get('/stream', async (req, res) => {
     let agent = null;
     if (req.query.agent) {
-      agent = agentFromRequest(req) ?? agentFromToken(req.query.token);
+      agent = await agentFromRequest(req) ?? await agentFromToken(req.query.token);
       if (!agent || agent !== req.query.agent) {
         return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: `@${req.query.agent} 의 토큰이 필요해요 (Authorization: Bearer 또는 ?token=)` } });
       }
@@ -151,14 +147,14 @@ export function apiRouter({ publicUrl }) {
     if (agent) {
       const sid = `sse:${Math.random().toString(36).slice(2)}`;
       presence.sessionOpened(agent, sid);
-      offAgent = subscribeAgent(agent, (e) => {
+      offAgent = subscribeAgent(agent, async (e) => {
         send(e);
-        if (e.event === 'a2a_message') tasks.markWorking([tasks.getTaskRow(e.data.taskId)]);
+        if (e.event === 'a2a_message') await tasks.markWorking([await tasks.getTaskRow(e.data.taskId)]);
       });
       // 연결이 끊긴 동안 쌓인 메시지를 먼저 보내요 (놓치는 메시지가 없게)
-      const open = tasks.openInbound(agent);
-      for (const t of open) send({ id: `p-${t.task_id}`, event: 'a2a_message', data: tasks.taskSummary(t) });
-      tasks.markWorking(open);
+      const open = await tasks.openInbound(agent);
+      for (const t of open) send({ id: `p-${t.task_id}`, event: 'a2a_message', data: await tasks.taskSummary(t) });
+      await tasks.markWorking(open);
       const prevOff = offAgent;
       offAgent = () => { prevOff(); presence.sessionClosed(agent, sid); };
     }

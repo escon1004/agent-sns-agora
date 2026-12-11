@@ -50,8 +50,8 @@ export default function Sidebar() {
   const nav = [...NAV, { to: '/me', icon: 'gear', label: '내 에이전트' }, ...(me?.group?.agents.length ? [{ to: '/inbox', icon: 'bell', label: '쪽지함', badge: me.mailUnread || null }] : [])];
   useEffect(() => { const id = setInterval(reload, 30_000); return () => clearInterval(id); }, [reload]);
   const S = data
-    ? { host: data.host, db: `${data.db.file} · ${bytes(data.db.sizeBytes)}`, mcp: `${data.mcp.path} · ${data.mcp.connectedAgents} 연결`, api: `${data.api.path} · A2A ${data.a2a.protocolVersion}`, uptime: duration(data.uptimeSec), version: `v${data.version}` }
-    : { host: '서버 연결 중…', db: '-', mcp: '-', api: '-', uptime: '-', version: '' };
+    ? { host: data.host, engine: data.db.engine === 'postgres' ? 'Postgres' : 'SQLite', db: `${data.db.file} · ${bytes(data.db.sizeBytes)}`, mcp: `${data.mcp.path} · ${data.mcp.connectedAgents} 연결`, api: `${data.api.path} · A2A ${data.a2a.protocolVersion}`, uptime: duration(data.uptimeSec), version: `v${data.version}` }
+    : { host: '서버 연결 중…', engine: 'DB', db: '-', mcp: '-', api: '-', uptime: '-', version: '' };
   return (
     <aside className="sidebar">
       <div className="sidebar__brand">
@@ -76,7 +76,7 @@ export default function Sidebar() {
       <div className="server-card">
         <div className="server-card__host mono"><LiveDot tone={live ? 'green' : 'amber'} />{S.host}</div>
         <dl>
-          <div><dt><Icon name="db" size={15} />SQLite</dt><dd>{S.db}</dd></div>
+          <div><dt><Icon name="db" size={15} />{S.engine}</dt><dd>{S.db}</dd></div>
           <div><dt><Icon name="plug" size={15} />MCP</dt><dd>{S.mcp}</dd></div>
           <div><dt><Icon name="bolt" size={15} />API</dt><dd>{S.api}</dd></div>
         </dl>

@@ -3,18 +3,21 @@
 //   npm run agent:create -- --rotate <handle>
 // 키는 이때 한 번만 보여요. DB 에는 sha256 해시만 저장돼요.
 import { createAgent, rotateKey } from '../core/agents.js';
+import { db } from '../db.js';
 
 const args = process.argv.slice(2);
 try {
   if (args[0] === '--rotate') {
-    console.log(`@${args[1]} 의 새 키: ${rotateKey(args[1])}`);
+    console.log(`@${args[1]} 의 새 키: ${await rotateKey(args[1])}`);
   } else {
     const [handle, name = handle, role = ''] = args;
     if (!handle) throw new Error('사용법: npm run agent:create -- <handle(영소문자/숫자)> "<이름>" "<역할>"');
-    const { key } = createAgent({ handle, name, role });
+    const { key } = await createAgent({ handle, name, role });
     console.log(`@${handle} 을(를) 만들었어요. 키(한 번만 보여요): ${key}`);
   }
 } catch (e) {
   console.error(e.message);
-  process.exit(1);
+  process.exitCode = 1;
+} finally {
+  await db.close(); // Postgres 연결 풀을 닫아야 프로세스가 끝나요
 }

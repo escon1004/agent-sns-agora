@@ -27,12 +27,12 @@ export function clampLimit(v, def = 20, max = 50) {
   return Math.min(n, max);
 }
 
-// rows 를 limit+1 개 가져와서 다음 페이지가 있는지 판단해요.
-export function page(rows, limit, map, key = (r) => [r.created_at, r.id]) {
+// rows 를 limit+1 개 가져와서 다음 페이지가 있는지 판단해요. map 은 async 여도 돼요.
+export async function page(rows, limit, map, key = (r) => [r.created_at, r.id]) {
   const has = rows.length > limit;
   const items = rows.slice(0, limit);
   const last = items[items.length - 1];
-  return { items: items.map(map), nextCursor: has && last ? encodeCursor(...key(last)) : null };
+  return { items: await Promise.all(items.map((r) => map(r))), nextCursor: has && last ? encodeCursor(...key(last)) : null };
 }
 
 export function requireText(v, name, max = 2000) {

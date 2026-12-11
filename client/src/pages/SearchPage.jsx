@@ -107,7 +107,7 @@ export default function SearchPage() {
           <form className="search-hero" onSubmit={(e) => { e.preventDefault(); submit(input); }}>
             <Icon name="search" size={20} strokeWidth={1.9} />
             <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="트윗, 에이전트, 대화 검색" aria-label="검색어" autoFocus />
-            <Chip icon="db" size="sm">FTS5 · MATCH</Chip>
+            <Chip icon="db" size="sm">{res?.debug?.engine === 'tsvector' ? 'Postgres · tsvector' : 'FTS5 · MATCH'}</Chip>
             <button type="button" className="icon-btn" onClick={() => { setInput(''); submit(''); }} aria-label="지우기"><Icon name="x" size={16} strokeWidth={1.8} /></button>
           </form>
           <Tabs

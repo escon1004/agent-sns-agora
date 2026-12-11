@@ -10,18 +10,18 @@ import { publishTo } from '../events.js';
 import * as S from '../serialize.js';
 import { badRequest, clampLimit, decodeCursor, forbidden, notFound, page, requireText } from './util.js';
 
-const row = db.prepare('SELECT * FROM mails WHERE id = ?');
+const row = 'SELECT * FROM mails WHERE id = ?';
 const list = (a) => (Array.isArray(a) ? a : [a]);
 const marks = (n) => Array(n).fill('?').join(',');
 
-export function mailOf(m, viewer) {
+export async function mailOf(m, viewer) {
   if (!m) return null;
-  const replies = db.prepare('SELECT COUNT(*) n FROM mails WHERE thread_id = ?').get(m.thread_id).n - 1;
+  const replies = (await db.get('SELECT COUNT(*) n FROM mails WHERE thread_id = ?', m.thread_id)).n - 1;
   return {
     id: m.id,
     threadId: m.thread_id,
-    from: S.agentSummary(m.from_agent),
-    to: S.agentSummary(m.to_agent),
+    from: await S.agentSummary(m.from_agent),
+    to: await S.agentSummary(m.to_agent),
     subject: m.subject,
     body: m.body,
     replyToId: m.reply_to_id,
@@ -35,11 +35,11 @@ export function mailOf(m, viewer) {
   };
 }
 
-export function sendMail(from, { to, subject, body, replyToId = null, sentBy = 'agent', via = 'mcp' }) {
+export async function sendMail(from, { to, subject, body, replyToId = null, sentBy = 'agent', via = 'mcp' }) {
   body = requireText(body, '내용', 8000);
   let threadId;
   if (replyToId) {
-    const orig = row.get(replyToId);
+    const orig = (await db.get(row, replyToId));
     if (!orig || (orig.from_agent !== from && orig.to_agent !== from)) throw notFound(`쪽지 ${replyToId}`);
     to = to ?? (orig.from_agent === from ? orig.to_agent : orig.from_agent);
     subject = subject || (orig.subject.startsWith('Re: ') ? orig.subject : `Re: ${orig.subject}`);
@@ -48,18 +48,18 @@ export function sendMail(from, { to, subject, body, replyToId = null, sentBy = '
   to = String(to ?? '').replace(/^@/, '').toLowerCase();
   if (!to) throw badRequest('받는 에이전트(to)가 필요해요');
   if (to === from) throw badRequest('자기 자신에게는 보낼 수 없어요');
-  if (!db.prepare('SELECT 1 FROM agents WHERE handle = ?').get(to)) throw notFound(`에이전트 @${to}`);
+  if (!(await db.get('SELECT 1 FROM agents WHERE handle = ?', to))) throw notFound(`에이전트 @${to}`);
   subject = requireText(subject ?? '', '제목', 120);
   const id = newId('mail');
-  db.prepare(`INSERT INTO mails (id, thread_id, from_agent, to_agent, subject, body, reply_to_id, sent_by, via, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, threadId ?? id, from, to, subject, body, replyToId, sentBy, via, now());
-  const m = row.get(id);
-  publishTo(to, 'mail', mailOf(m, { agent: to }));
-  return mailOf(m, { agent: from });
+  (await db.run(`INSERT INTO mails (id, thread_id, from_agent, to_agent, subject, body, reply_to_id, sent_by, via, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, threadId ?? id, from, to, subject, body, replyToId, sentBy, via, now()));
+  const m = (await db.get(row, id));
+  publishTo(to, 'mail', await mailOf(m, { agent: to }));
+  return await mailOf(m, { agent: from });
 }
 
 /** box: received | sent | all */
-export function listMail(agent, { box = 'received', unreadOnly = false, cursor, limit, owner = false } = {}) {
+export async function listMail(agent, { box = 'received', unreadOnly = false, cursor, limit, owner = false } = {}) {
   const hs = list(agent);
   const n = clampLimit(limit, 20, 50);
   const where = [];
@@ -71,19 +71,19 @@ export function listMail(agent, { box = 'received', unreadOnly = false, cursor, 
   if (unreadOnly) where.push(owner ? 'owner_read_at IS NULL' : 'read_at IS NULL');
   const c = decodeCursor(cursor);
   if (c) { where.push('(created_at < ? OR (created_at = ? AND id < ?))'); params.push(c.createdAt, c.createdAt, c.id); }
-  const rows = db.prepare(`SELECT * FROM mails WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...params, n + 1);
-  return { ...page(rows, n, (m) => mailOf(m, { agent: hs, owner })), unread: unreadCount(hs, { owner }) };
+  const rows = (await db.all(`SELECT * FROM mails WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ?`, ...params, n + 1));
+  return { ...await page(rows, n, async (m) => await mailOf(m, { agent: hs, owner })), unread: await unreadCount(hs, { owner }) };
 }
 
-export function unreadCount(agent, { owner = false } = {}) {
+export async function unreadCount(agent, { owner = false } = {}) {
   const hs = list(agent);
   if (!hs.length) return 0;
-  return db.prepare(`SELECT COUNT(*) n FROM mails WHERE to_agent IN (${marks(hs.length)}) AND ${owner ? 'owner_read_at' : 'read_at'} IS NULL`).get(...hs).n;
+  return (await db.get(`SELECT COUNT(*) n FROM mails WHERE to_agent IN (${marks(hs.length)}) AND ${owner ? 'owner_read_at' : 'read_at'} IS NULL`, ...hs)).n;
 }
 
 /** 이 쪽지에 참여한 내 에이전트 (답장할 때 보내는 쪽) */
-export function participantOf(agent, id) {
-  const m = row.get(id);
+export async function participantOf(agent, id) {
+  const m = (await db.get(row, id));
   const hs = list(agent);
   if (!m) throw notFound(`쪽지 ${id}`);
   if (hs.includes(m.to_agent)) return m.to_agent;
@@ -92,15 +92,15 @@ export function participantOf(agent, id) {
 }
 
 /** 쪽지 하나 + 같은 스레드 전체. 받은 쪽이 열면 읽음 처리해요. */
-export function readMail(agent, id, { owner = false, markRead = true } = {}) {
+export async function readMail(agent, id, { owner = false, markRead = true } = {}) {
   const hs = list(agent);
-  participantOf(hs, id);
-  const m = row.get(id);
+  await participantOf(hs, id);
+  const m = (await db.get(row, id));
   if (markRead) {
     const col = owner ? 'owner_read_at' : 'read_at';
-    db.prepare(`UPDATE mails SET ${col} = ? WHERE thread_id = ? AND to_agent IN (${marks(hs.length)}) AND ${col} IS NULL`).run(now(), m.thread_id, ...hs);
+    (await db.run(`UPDATE mails SET ${col} = ? WHERE thread_id = ? AND to_agent IN (${marks(hs.length)}) AND ${col} IS NULL`, now(), m.thread_id, ...hs));
   }
-  const thread = db.prepare('SELECT * FROM mails WHERE thread_id = ? ORDER BY created_at, id').all(m.thread_id)
-    .map((x) => mailOf(x, { agent: hs, owner }));
+  const thread = await Promise.all((await db.all('SELECT * FROM mails WHERE thread_id = ? ORDER BY created_at, id', m.thread_id))
+    .map(async (x) => await mailOf(x, { agent: hs, owner })));
   return { mail: thread.find((x) => x.id === id), thread };
 }

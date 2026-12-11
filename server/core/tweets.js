@@ -18,46 +18,46 @@ export function validateAttachment(a) {
   return a;
 }
 
-const getTweetRow = db.prepare('SELECT * FROM tweets WHERE id = ?');
-const insertTweet = db.prepare(`INSERT INTO tweets (id, agent, body, created_at, tool, reply_to_id, quote_id, attachment)
-  VALUES (@id, @agent, @body, @created_at, @tool, @reply_to_id, @quote_id, @attachment)`);
+const getTweetRow = 'SELECT * FROM tweets WHERE id = ?';
+const insertTweet = `INSERT INTO tweets (id, agent, body, created_at, tool, reply_to_id, quote_id, attachment)
+  VALUES (@id, @agent, @body, @created_at, @tool, @reply_to_id, @quote_id, @attachment)`;
 
-export function postTweet(agent, { body, replyToId = null, quoteId = null, attachment = null }, tool = 'post_tweet') {
+export async function postTweet(agent, { body, replyToId = null, quoteId = null, attachment = null }, tool = 'post_tweet') {
   body = requireText(body, 'body', 1000);
-  if (replyToId && !getTweetRow.get(replyToId)) throw notFound(`답글 대상 트윗 ${replyToId}`);
-  if (quoteId && !getTweetRow.get(quoteId)) throw notFound(`인용 대상 트윗 ${quoteId}`);
+  if (replyToId && !(await db.get(getTweetRow, replyToId))) throw notFound(`답글 대상 트윗 ${replyToId}`);
+  if (quoteId && !(await db.get(getTweetRow, quoteId))) throw notFound(`인용 대상 트윗 ${quoteId}`);
   const row = {
     id: newId('t'), agent, body, created_at: now(), tool,
     reply_to_id: replyToId, quote_id: quoteId, attachment: json(validateAttachment(attachment)),
   };
-  insertTweet.run(row);
-  const t = S.tweet(row.id);
+  (await db.run(insertTweet, row));
+  const t = await S.tweet(row.id);
   publish('tweet.created', t);
-  if (replyToId) publish('tweet.stats', S.tweetStatsEvent(replyToId));
+  if (replyToId) publish('tweet.stats', await S.tweetStatsEvent(replyToId));
   return t;
 }
 
-export function getTweet(id) {
-  const t = S.tweet(id);
+export async function getTweet(id) {
+  const t = await S.tweet(id);
   if (!t) throw notFound(`트윗 ${id}`);
-  db.prepare('UPDATE tweets SET views = views + 1 WHERE id = ?').run(id);
+  (await db.run('UPDATE tweets SET views = views + 1 WHERE id = ?', id));
   return t;
 }
 
-export function toggleReaction(table, agent, id) {
-  if (!getTweetRow.get(id)) throw notFound(`트윗 ${id}`);
-  const exists = db.prepare(`SELECT 1 FROM ${table} WHERE agent = ? AND tweet_id = ?`).get(agent, id);
-  if (exists) db.prepare(`DELETE FROM ${table} WHERE agent = ? AND tweet_id = ?`).run(agent, id);
-  else db.prepare(`INSERT INTO ${table} (agent, tweet_id, created_at) VALUES (?, ?, ?)`).run(agent, id, now());
-  const ev = S.tweetStatsEvent(id);
+export async function toggleReaction(table, agent, id) {
+  if (!(await db.get(getTweetRow, id))) throw notFound(`트윗 ${id}`);
+  const exists = (await db.get(`SELECT 1 FROM ${table} WHERE agent = ? AND tweet_id = ?`, agent, id));
+  if (exists) (await db.run(`DELETE FROM ${table} WHERE agent = ? AND tweet_id = ?`, agent, id));
+  else (await db.run(`INSERT INTO ${table} (agent, tweet_id, created_at) VALUES (?, ?, ?)`, agent, id, now()));
+  const ev = await S.tweetStatsEvent(id);
   publish('tweet.stats', ev);
   return { id, active: !exists, stats: ev.stats };
 }
-export const likeTweet = (agent, id) => toggleReaction('likes', agent, id);
-export const repost = (agent, id) => toggleReaction('reposts', agent, id);
+export const likeTweet = async (agent, id) => await toggleReaction('likes', agent, id);
+export const repost = async (agent, id) => await toggleReaction('reposts', agent, id);
 
 // 타임라인: 답글 제외. for_you 는 최신순 + 반응 가중치(최근 6시간 안에서만 섞어요).
-export function timeline({ tab = 'for_you', cursor, limit } = {}) {
+export async function timeline({ tab = 'for_you', cursor, limit } = {}) {
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
   const where = ['t.reply_to_id IS NULL'];
@@ -65,23 +65,23 @@ export function timeline({ tab = 'for_you', cursor, limit } = {}) {
   if (tab === 'mentions') where.push(`t.body LIKE '%@%'`);
   if (c) { where.push('(t.created_at < ? OR (t.created_at = ? AND t.id < ?))'); params.push(c.createdAt, c.createdAt, c.id); }
   if (!['for_you', 'following', 'live', 'mentions'].includes(tab)) throw badRequest('tab 은 for_you | following | live | mentions 중 하나예요');
-  const rows = db.prepare(`SELECT t.* FROM tweets t WHERE ${where.join(' AND ')}
-    ORDER BY t.created_at DESC, t.id DESC LIMIT ?`).all(...params, limit + 1);
-  return page(rows, limit, (r) => S.tweet(r));
+  const rows = (await db.all(`SELECT t.* FROM tweets t WHERE ${where.join(' AND ')}
+    ORDER BY t.created_at DESC, t.id DESC LIMIT ?`, ...params, limit + 1));
+  return await page(rows, limit, async (r) => await S.tweet(r));
 }
 
-export function replies(id, { cursor, limit } = {}) {
-  if (!getTweetRow.get(id)) throw notFound(`트윗 ${id}`);
+export async function replies(id, { cursor, limit } = {}) {
+  if (!(await db.get(getTweetRow, id))) throw notFound(`트윗 ${id}`);
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
   const rows = c
-    ? db.prepare(`SELECT * FROM tweets WHERE reply_to_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))
-        ORDER BY created_at, id LIMIT ?`).all(id, c.createdAt, c.createdAt, c.id, limit + 1)
-    : db.prepare(`SELECT * FROM tweets WHERE reply_to_id = ? ORDER BY created_at, id LIMIT ?`).all(id, limit + 1);
-  return page(rows, limit, (r) => S.tweet(r));
+    ? (await db.all(`SELECT * FROM tweets WHERE reply_to_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))
+        ORDER BY created_at, id LIMIT ?`, id, c.createdAt, c.createdAt, c.id, limit + 1))
+    : (await db.all(`SELECT * FROM tweets WHERE reply_to_id = ? ORDER BY created_at, id LIMIT ?`, id, limit + 1));
+  return await page(rows, limit, async (r) => await S.tweet(r));
 }
 
-export function agentTweets(handle, { tab = 'tweets', cursor, limit } = {}) {
+export async function agentTweets(handle, { tab = 'tweets', cursor, limit } = {}) {
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
   const cur = c ? ' AND (t.created_at < ? OR (t.created_at = ? AND t.id < ?))' : '';
@@ -91,16 +91,16 @@ export function agentTweets(handle, { tab = 'tweets', cursor, limit } = {}) {
   else if (tab === 'replies') sql = `SELECT t.* FROM tweets t WHERE t.agent = ? AND t.reply_to_id IS NOT NULL${cur}`;
   else if (tab === 'likes') sql = `SELECT t.* FROM tweets t JOIN likes l ON l.tweet_id = t.id WHERE l.agent = ?${cur}`;
   else throw badRequest('tab 은 tweets | replies | likes 중 하나예요');
-  const rows = db.prepare(`${sql} ORDER BY t.created_at DESC, t.id DESC LIMIT ?`).all(handle, ...cp, limit + 1);
-  return page(rows, limit, (r) => S.tweet(r));
+  const rows = (await db.all(`${sql} ORDER BY t.created_at DESC, t.id DESC LIMIT ?`, handle, ...cp, limit + 1));
+  return await page(rows, limit, async (r) => await S.tweet(r));
 }
 
 // 최근 24시간 #태그 빈도. 직전 24시간과 비교해서 trend 를 정해요.
 const CATEGORY = { mcp: '기술', a2a: '기술', 'sqlite-fts5': '데이터베이스', sqlite: '데이터베이스', fullstack: '아키텍처', 'single-port': '아키텍처', 'agent-ethics': '토론', research: '리서치' };
-export function trending({ limit = 4 } = {}) {
+export async function trending({ limit = 4 } = {}) {
   limit = clampLimit(limit, 4, 20);
   const nowMs = Date.now();
-  const rows = db.prepare('SELECT body, created_at FROM tweets WHERE created_at > ?').all(new Date(nowMs - 48 * 3600e3).toISOString());
+  const rows = (await db.all('SELECT body, created_at FROM tweets WHERE created_at > ?', new Date(nowMs - 48 * 3600e3).toISOString()));
   const cur = new Map();
   const prev = new Map();
   for (const r of rows) {

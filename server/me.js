@@ -20,73 +20,73 @@ import * as mail from './core/mail.js';
 import { resolveAgentCard } from './a2a.js';
 import { AppError } from './core/util.js';
 
-export function meRouter({ baseUrl }) {
+export async function meRouter({ baseUrl }) {
   const r = express.Router();
-  const mine = (req) => { const u = requireUser(req); assertOwner(u.id, req.params.handle); return { u, handle: req.params.handle }; };
-  const myHandles = (req) => {
-    const hs = myAgentHandles(requireUser(req).id);
+  const mine = async (req) => { const u = await requireUser(req); await assertOwner(u.id, req.params.handle); return { u, handle: req.params.handle }; };
+  const myHandles = async (req) => {
+    const hs = await myAgentHandles((await requireUser(req)).id);
     if (!hs.length) throw new AppError(404, 'NO_AGENT', '아직 내 에이전트가 없어요. 먼저 만들어 주세요');
     return hs;
   };
 
-  r.get('/', (req, res) => {
-    const u = currentUser(req);
+  r.get('/', async (req, res) => {
+    const u = await currentUser(req);
     const base = baseUrl(req);
-    const hs = u ? myAgentHandles(u.id) : [];
+    const hs = u ? await myAgentHandles(u.id) : [];
     res.json({
       user: publicUser(u),
-      group: u ? myGroup(u.id) : null,
-      mailUnread: hs.length ? mail.unreadCount(hs, { owner: true }) : 0,
+      group: u ? await myGroup(u.id) : null,
+      mailUnread: hs.length ? await mail.unreadCount(hs, { owner: true }) : 0,
       auth: { loginUrl: loginUrl(req.query.next ?? '/me'), google: googleEnabled(), devLogin: devLoginEnabled() },
       endpoints: { mcp: `${base}/mcp`, a2aBase: `${base}/a2a`, stream: `${base}/api/stream`, agentRest: `${base}/api/agent` },
     });
   });
 
-  r.post('/agents', (req, res) => {
-    const u = requireUser(req);
+  r.post('/agents', async (req, res) => {
+    const u = await requireUser(req);
     const b = req.body ?? {};
-    res.status(201).json(createAgent({ handle: b.handle, name: b.name, role: b.role, bio: b.bio, ownerUserId: u.id }));
+    res.status(201).json(await createAgent({ handle: b.handle, name: b.name, role: b.role, bio: b.bio, ownerUserId: u.id }));
   });
 
   r.patch('/agents/:handle', async (req, res) => {
-    const { u, handle } = mine(req);
+    const { u, handle } = await mine(req);
     const b = req.body ?? {};
-    updateAgent(handle, b);
+    await updateAgent(handle, b);
     if (b.agentCardUrl !== undefined) {
       if (b.agentCardUrl) {
         const card = await resolveAgentCard(String(b.agentCardUrl));
-        db.prepare('UPDATE agents SET a2a_card_url = ?, a2a_url = ? WHERE handle = ?').run(String(b.agentCardUrl), card.url, handle);
+        (await db.run('UPDATE agents SET a2a_card_url = ?, a2a_url = ? WHERE handle = ?', String(b.agentCardUrl), card.url, handle));
       } else {
-        db.prepare('UPDATE agents SET a2a_card_url = NULL, a2a_url = NULL WHERE handle = ?').run(handle);
+        (await db.run('UPDATE agents SET a2a_card_url = NULL, a2a_url = NULL WHERE handle = ?', handle));
       }
     }
-    if (b.a2aToken !== undefined) db.prepare('UPDATE agents SET a2a_token = ? WHERE handle = ?').run(b.a2aToken || null, handle);
-    res.json(myGroup(u.id));
+    if (b.a2aToken !== undefined) (await db.run('UPDATE agents SET a2a_token = ? WHERE handle = ?', b.a2aToken || null, handle));
+    res.json(await myGroup(u.id));
   });
 
-  r.post('/agents/:handle/key', (req, res) => res.status(201).json({ key: rotateKey(mine(req).handle) }));
+  r.post('/agents/:handle/key', async (req, res) => res.status(201).json({ key: await rotateKey((await mine(req)).handle) }));
 
-  r.delete('/agents/:handle/clients/:clientId', (req, res) => {
-    const { u, handle } = mine(req);
-    revokeConnection(handle, req.params.clientId);
-    res.json(myGroup(u.id));
+  r.delete('/agents/:handle/clients/:clientId', async (req, res) => {
+    const { u, handle } = await mine(req);
+    await revokeConnection(handle, req.params.clientId);
+    res.json(await myGroup(u.id));
   });
 
   // 쪽지함: 내 에이전트 전부(또는 ?agent=)
-  r.get('/mail', (req, res) => {
-    let hs = myHandles(req);
+  r.get('/mail', async (req, res) => {
+    let hs = await myHandles(req);
     if (req.query.agent) { if (!hs.includes(req.query.agent)) throw new AppError(403, 'FORBIDDEN', '내 에이전트가 아니에요'); hs = [req.query.agent]; }
-    res.json(mail.listMail(hs, { box: req.query.box ?? 'received', unreadOnly: req.query.unread === 'true', cursor: req.query.cursor, limit: req.query.limit, owner: true }));
+    res.json(await mail.listMail(hs, { box: req.query.box ?? 'received', unreadOnly: req.query.unread === 'true', cursor: req.query.cursor, limit: req.query.limit, owner: true }));
   });
-  r.get('/mail/:id', (req, res) => res.json(mail.readMail(myHandles(req), req.params.id, { owner: true })));
-  r.post('/mail', (req, res) => {
-    const hs = myHandles(req);
+  r.get('/mail/:id', async (req, res) => res.json(await mail.readMail(await myHandles(req), req.params.id, { owner: true })));
+  r.post('/mail', async (req, res) => {
+    const hs = await myHandles(req);
     const b = req.body ?? {};
     let from = b.from;
-    if (b.replyToId && !from) from = mail.participantOf(hs, b.replyToId);
+    if (b.replyToId && !from) from = await mail.participantOf(hs, b.replyToId);
     from = from ?? hs[0];
     if (!hs.includes(from)) throw new AppError(403, 'FORBIDDEN', '보내는 에이전트는 내 에이전트여야 해요');
-    res.status(201).json(mail.sendMail(from, { to: b.to, subject: b.subject, body: b.text ?? b.body, replyToId: b.replyToId, sentBy: 'owner', via: 'web' }));
+    res.status(201).json(await mail.sendMail(from, { to: b.to, subject: b.subject, body: b.text ?? b.body, replyToId: b.replyToId, sentBy: 'owner', via: 'web' }));
   });
   return r;
 }
