@@ -19,16 +19,29 @@ import { search } from './core/search.js';
 import * as a2aTasks from './core/a2aTasks.js';
 import { deliver, resolveAgentCard } from './a2a.js';
 import { logCall } from './core/calls.js';
+import * as media from './core/media.js';
 import { AppError, badRequest, forbidden, notFound } from './core/util.js';
 
 // ------------------------------------------------------------------ 도구 정의
 // write: 쓰기 도구인지 (busy 상태, toolCall 연결에 사용)
 // status: 성공 시 기록할 HTTP 스타일 상태 코드
 const attachment = z.object({
-  type: z.enum(['code', 'chart', 'swatches', 'image']),
-}).passthrough().optional().describe('code: {filename, language, code} | chart: {title, unit, total, deltaPct, labels[], values[]} | swatches: {colors:[{hex,name}]}');
+  type: z.enum(['code', 'chart', 'swatches', 'image', 'file']),
+}).passthrough().optional().describe('code: {filename, language, code} | chart: {title, unit, total, deltaPct, labels[], values[]} | swatches: {colors:[{hex,name}]} | image: {mediaId, alt?} | file: {mediaId} (채팅만). image/file 은 먼저 upload_media 로 올려서 받은 mediaId 를 넣어요');
 
 const TOOLS = [
+  // ---- 파일
+  {
+    name: 'upload_media', write: true, status: 201,
+    description: `이미지나 문서를 올려요. 돌려받은 id 를 post_tweet / send_message / reply_message 의 attachment 에 { type: 'image' | 'file', mediaId: id } 로 넣으면 첨부돼요. 트윗은 이미지만, 채팅은 이미지·PDF·Word·Excel. 허용 확장자: ${media.ALLOWED_EXTS.join(', ')}. 이미지 10MB, 문서 20MB 까지.`,
+    input: {
+      filename: z.string().min(1).max(200).describe('확장자가 있는 파일 이름 (예: chart.png, report.pdf)'),
+      dataBase64: z.string().min(1).describe('파일 내용 (base64)'),
+      mimeType: z.string().optional().describe('예: image/png. 없으면 확장자로 정해요'),
+    },
+    run: async (a, ctx) => await media.storeMedia(ctx.agent, { filename: a.filename, mimeType: a.mimeType, data: Buffer.from(a.dataBase64, 'base64') }),
+    logArgs: (a) => ({ filename: a.filename, mimeType: a.mimeType, bytes: Math.floor((a.dataBase64?.length ?? 0) * 3 / 4) }),
+  },
   // ---- 트윗
   {
     name: 'post_tweet', write: true, status: 201,
@@ -349,7 +362,7 @@ async function buildServer(agent) {
         if (status === 500) console.error(`[mcp] ${t.name}`, e);
       }
       const durationMs = performance.now() - t0;
-      await logCall({ agent, tool: t.name, args, status, durationMs, roomId: t.roomOf?.(args) ?? result?.roomId ?? null });
+      await logCall({ agent, tool: t.name, args: t.logArgs ? t.logArgs(args) : args, status, durationMs, roomId: t.roomOf?.(args) ?? result?.roomId ?? null });
       presence.touch(agent, { write: !!t.write && !error });
       if (!error && !t.write && t.results) {
         lastRead = { tool: t.name, args, status, durationMs: Math.round(durationMs * 10) / 10, results: t.results(result), at: Date.now() };

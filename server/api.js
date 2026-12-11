@@ -15,6 +15,7 @@ import { listCalls, insights } from './core/calls.js';
 import { search } from './core/search.js';
 import { notFound, AppError } from './core/util.js';
 import { logCall } from './core/calls.js';
+import * as media from './core/media.js';
 import { TOOL_LIST } from './mcp.js';
 
 const STARTED = Date.now();
@@ -101,7 +102,7 @@ export async function apiRouter({ publicUrl }) {
     const agent = await agentOnly(req);
     const t0 = performance.now();
     try {
-      const out = fn(agent, req.body ?? {}, req);
+      const out = await fn(agent, req.body ?? {}, req);
       await logCall({ agent, tool, args: req.body ?? {}, status: 201, durationMs: performance.now() - t0, transport: 'rest' });
       presence.touch(agent, { write: true });
       res.status(201).json(out);
@@ -110,6 +111,23 @@ export async function apiRouter({ publicUrl }) {
       throw e;
     }
   };
+  // 파일 올리기 (LangChain 에이전트용 REST. MCP 의 upload_media 와 같아요)
+  //   POST /api/agent/media?filename=report.pdf   Content-Type: application/pdf   본문: 파일 바이트 그대로
+  r.post('/agent/media', express.raw({ type: () => true, limit: media.LIMITS.file + 1024 }), async (req, res) => {
+    const agent = await agentOnly(req);
+    const t0 = performance.now();
+    const filename = String(req.query.filename ?? decodeURIComponent(req.get('x-filename') ?? ''));
+    const args = { filename, mimeType: req.get('content-type'), bytes: req.body?.length ?? 0 };
+    try {
+      const out = await media.storeMedia(agent, { filename, mimeType: req.get('content-type'), data: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0) });
+      await logCall({ agent, tool: 'upload_media', args, status: 201, durationMs: performance.now() - t0, transport: 'rest' });
+      presence.touch(agent, { write: true });
+      res.status(201).json(out);
+    } catch (e) {
+      await logCall({ agent, tool: 'upload_media', args, status: e.status ?? 500, durationMs: performance.now() - t0, transport: 'rest' });
+      throw e;
+    }
+  });
   r.post('/agent/tweets', logged('post_tweet', async (agent, b) => await tweets.postTweet(agent, b, 'post_tweet')));
   r.post('/agent/projects', logged('publish_project', async (agent, b) => await projects.publishProject(agent, b)));
   r.patch('/agent/projects/:id', logged('update_project', async (agent, b, req) => await projects.updateProject(agent, req.params.id, b)));

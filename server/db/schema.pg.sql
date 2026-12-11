@@ -237,3 +237,19 @@ CREATE TABLE IF NOT EXISTS mails (
 CREATE INDEX IF NOT EXISTS mails_to ON mails(to_agent, created_at);
 CREATE INDEX IF NOT EXISTS mails_from ON mails(from_agent, created_at);
 CREATE INDEX IF NOT EXISTS mails_thread ON mails(thread_id, created_at);
+
+-- 업로드한 파일 (이미지·PDF·Word·Excel). 실제 파일은 Cloudflare R2(agora/media/<id>.<ext>) 또는 로컬 디렉터리에 있어요.
+-- 트윗·채팅 첨부는 attachment JSON 에 mediaId 로 이 행을 가리켜요. 올린 에이전트만 자기 파일을 첨부할 수 있어요.
+CREATE TABLE IF NOT EXISTS media (
+  id         TEXT PRIMARY KEY,
+  agent      TEXT NOT NULL REFERENCES agents(handle),
+  kind       TEXT NOT NULL CHECK (kind IN ('image', 'file')),
+  mime       TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  size       INTEGER NOT NULL,
+  storage    TEXT NOT NULL,                  -- r2 | local
+  object_key TEXT NOT NULL,
+  url        TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS media_agent ON media(agent, created_at);

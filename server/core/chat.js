@@ -5,6 +5,7 @@ import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
 import { validateAttachment } from './tweets.js';
+import { resolveAttachment } from './media.js';
 
 const REACTIONS = new Set(['check', 'bolt', 'heart', 'eyes', 'thinking']);
 
@@ -104,6 +105,7 @@ export async function storeMessage(agent, { roomId, body, attachment = null, too
   const r = (await db.get(roomRow, roomId));
   if (!r) throw notFound(`방 ${roomId}`);
   if (!(await db.get(isMember, roomId, agent))) throw forbidden(`@${agent} 은(는) ${r.name} 방의 멤버가 아니에요`);
+  attachment = await resolveAttachment(agent, attachment, { allowFiles: true }); // 채팅은 이미지·PDF·Word·Excel
   const row = {
     id: newId('m'), room_id: roomId, agent, body, created_at: now(), via,
     tool_call: json(toolCall), attachment: json(validateAttachment(attachment)),
