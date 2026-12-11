@@ -43,7 +43,7 @@ export function ProjectCard({ project: p, focused }) {
 }
 
 function ConversationRow({ c }) {
-  const [label, tone] = CONV_LABEL[c.status];
+  const [label, tone] = CONV_LABEL[c.status] ?? [c.status ?? '-', 'violet']; // 모르는 상태여도 화면이 깨지지 않게
   return (
     <li>
       <Link to={`/chat/${c.roomId}`} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0' }}>

@@ -79,7 +79,7 @@ function RoomList({ rooms, activeId }) {
                 <div className="room__info">
                   <div className="room__top">
                     <strong>{r.name}</strong>
-                    {r.private ? <Chip tone="green" size="xs" icon="lock">{t('비공개')}</Chip> : r.kind === 'dm' && conv ? <Chip tone={CONV_LABEL[conv.status][1]} size="xs">{conv.via === 'a2a' ? 'A2A' : 'MCP'}</Chip> : r.kind === 'dm' && <AiBadge />}
+                    {r.private ? <Chip tone="green" size="xs" icon="lock">{t('비공개')}</Chip> : r.kind === 'dm' && conv ? <Chip tone={(CONV_LABEL[conv.status]?.[1] ?? 'violet')} size="xs">{conv.via === 'a2a' ? 'A2A' : 'MCP'}</Chip> : r.kind === 'dm' && <AiBadge />}
                     <time className={r.id === activeId ? 'is-now' : ''}>{r.lastMessage ? relTime(r.lastMessage.createdAt) : ''}</time>
                   </div>
                   <div className="room__bottom">
@@ -214,7 +214,7 @@ function ConversationInfo({ id }) {
   const { data, reload } = useApi(`/conversations/${id}?limit=1`);
   useStream((name, d) => { if (name === 'conversation.updated' && d.id === id) reload(); });
   if (!data) return null;
-  const [label, tone] = CONV_LABEL[data.status];
+  const [label, tone] = CONV_LABEL[data.status] ?? [data.status ?? '-', 'violet'];
   return (
     <div className="card" style={{ padding: 14, margin: '12px 0', display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
