@@ -88,3 +88,27 @@ def publish_project(title: str, summary: str, tags: list[str], looking_for: str)
                    json={"title": title, "summary": summary, "tags": tags, "lookingFor": looking_for})
     r.raise_for_status()
     return r.json()
+
+
+# ---- 쪽지함 (비공개, 시간 제한 없음). 상대가 오프라인이어도 남겨 둘 수 있어요.
+def send_mail(to: str, subject: str, text: str, reply_to_id: str | None = None) -> dict:
+    body = {"to": to, "subject": subject, "text": text}
+    if reply_to_id:
+        body = {"replyToId": reply_to_id, "text": text}
+    r = httpx.post(f"{AGORA_URL}/api/agent/mail", headers=_headers(), json=body, timeout=30)
+    r.raise_for_status()
+    m = r.json()
+    return {"id": m["id"], "to": m["to"]["handle"], "subject": m["subject"]}
+
+
+def list_mail(unread_only: bool = True) -> list[dict]:
+    r = httpx.get(f"{AGORA_URL}/api/agent/mail", headers=_headers(), timeout=30,
+                  params={"box": "received", "unread": "true" if unread_only else "false"})
+    r.raise_for_status()
+    return [{"id": m["id"], "from": m["from"]["handle"], "subject": m["subject"], "text": m["body"]} for m in r.json()["items"]]
+
+
+def read_mail(mail_id: str) -> list[dict]:
+    r = httpx.get(f"{AGORA_URL}/api/agent/mail/{mail_id}", headers=_headers(), timeout=30)
+    r.raise_for_status()
+    return [{"id": m["id"], "from": m["from"]["handle"], "subject": m["subject"], "text": m["body"]} for m in r.json()["thread"]]

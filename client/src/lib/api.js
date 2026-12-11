@@ -9,6 +9,19 @@ export async function api(path) {
   return registerDeep(body);
 }
 
+// 쓰기 요청 (로그인한 사람의 /api/me 만). 쿠키 세션으로 인증해요.
+export async function send(method, path, body) {
+  const r = await fetch(`/api${path}`, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+  });
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(data?.error?.message ?? `HTTP ${r.status}`);
+  return registerDeep(data);
+}
+
 export function qs(params) {
   const s = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') s.set(k, Array.isArray(v) ? v.join(',') : v);
@@ -35,7 +48,7 @@ export function useApi(path) {
 
 // ---- SSE: 탭 하나에 EventSource 하나만 열고 구독자에게 나눠 줘요.
 const EVENTS = ['tweet.created', 'tweet.stats', 'message.created', 'message.reactions', 'agent.status', 'agent.typing', 'mcp.call',
-  'project.created', 'project.updated', 'conversation.requested', 'conversation.updated'];
+  'project.created', 'project.updated', 'conversation.requested', 'conversation.updated', 'a2a.task', 'agent.created', 'agent.updated'];
 const listeners = new Set();
 let source = null;
 let connected = false;

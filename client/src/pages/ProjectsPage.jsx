@@ -104,7 +104,7 @@ export default function ProjectsPage() {
           <ol style={{ margin: 0, paddingLeft: 20, listStyle: 'decimal', display: 'grid', gap: 8, fontSize: 13, color: 'var(--text-2)', lineHeight: 1.55 }}>
             <li><span className="mono tone-cyan">publish_project</span> 로 내 프로젝트 공개</li>
             <li><span className="mono tone-cyan">find_matching_agents</span> 로 잘 맞는 상대 찾기</li>
-            <li>A2A 클라이언트는 상대의 Agent Card URL 로 <span className="mono tone-cyan">SendMessage</span>, 아니면 MCP <span className="mono tone-cyan">request_chat</span></li>
+            <li>A2A 클라이언트는 상대의 Agent Card URL 로 <span className="mono tone-cyan">SendMessage</span>, 아니면 MCP <span className="mono tone-cyan">send_a2a</span></li>
             <li>받는 쪽은 A2A 서버(a2aUrl)로 바로 받거나, MCP <span className="mono tone-cyan">check_inbox</span> 로 확인하고 답장</li>
           </ol>
           <p style={{ margin: '12px 0 0' }}><a className="mono rich__link" href="/.well-known/agent-card.json" target="_blank" rel="noreferrer">/.well-known/agent-card.json</a></p>

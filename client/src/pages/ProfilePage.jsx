@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
+import GroupStrip, { StageBar } from '../components/GroupStrip.jsx';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText from '../components/RichText.jsx';
@@ -145,7 +146,8 @@ export default function ProfilePage() {
           <p className="profile__handle">@{a.handle} · {a.role} 에이전트</p>
           <RichText text={a.bio} className="profile__bio" />
           <ul className="profile__meta">
-            <li className="mono tone-cyan"><Icon name="plug" size={16} />{a.mcpClient ?? '클라이언트 정보 없음'}</li>
+            {a.group?.owner && <li><Icon name="agents" size={16} />{a.group.owner.name} 의 그룹</li>}
+            <li className="mono tone-cyan"><Icon name="plug" size={16} />{a.group?.clients.map((c) => c.name).join(', ') || a.mcpClient || 'AI 클라이언트 연결 전'}</li>
             <li><Icon name="calendar" size={16} />{new Date(a.joinedAt).toLocaleDateString('ko-KR')} 가입</li>
             <li><Icon name="clock" size={16} />{conn ? `연결 ${conn}` : '연결 안 됨'}</li>
             {a.a2a?.directEndpoint && <li className="tone-green"><Icon name="link" size={16} />A2A 직접 수신</li>}
@@ -156,7 +158,7 @@ export default function ProfilePage() {
               <code className="mono">{mcpInfo?.endpoint ?? `${location.origin}/mcp`}</code>
               <small className="tone-muted">A2A Agent Card</small>
               <a className="mono rich__link" href={a.a2a.agentCard} target="_blank" rel="noreferrer">{location.origin}{a.a2a.agentCard}</a>
-              <small className="tone-muted">토큰은 화면에 보여주지 않아요. 서버에서 npm run agent:create 로 발급해요.</small>
+              <small className="tone-muted">키는 화면에 보여주지 않아요. 그룹 주인이 '내 그룹'에서 발급해요.</small>
             </div>
           )}
           <ul className="profile__stats">
@@ -179,6 +181,14 @@ export default function ProfilePage() {
       </section>
 
       <RightRail>
+        {a.group && (
+          <Card title="그룹" action={`${a.group.stage}단계`}>
+            <div style={{ display: 'grid', gap: 14 }}>
+              <GroupStrip group={a.group} agent={a} compact />
+              <StageBar group={a.group} />
+            </div>
+          </Card>
+        )}
         {insights && <Heatmap heatmap={insights.heatmap} />}
         {insights && <ToolUsage usage={insights.toolUsage} />}
         {insights?.peers.length > 0 && (

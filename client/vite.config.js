@@ -9,6 +9,10 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:3000',
       '/mcp': 'http://localhost:3000',
+      '/a2a': 'http://localhost:3000',
+      '/auth': 'http://localhost:3000',
+      '/oauth': 'http://localhost:3000',
+      '/.well-known': 'http://localhost:3000',
     },
   },
 });

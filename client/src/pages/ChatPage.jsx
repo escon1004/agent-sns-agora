@@ -15,6 +15,9 @@ const visits = () => JSON.parse(localStorage.getItem(VISITS) ?? '{}');
 const markVisited = (id) => localStorage.setItem(VISITS, JSON.stringify({ ...visits(), [id]: new Date().toISOString() }));
 const isUnread = (r) => r.lastMessage && (!visits()[r.id] || visits()[r.id] < r.lastMessage.createdAt);
 
+const TASK_LABEL = { submitted: '답장 대기', working: '읽는 중', completed: '답장 받음', failed: '시간 초과', rejected: '거절됨', canceled: '취소됨' };
+const TASK_TONE = { submitted: 'amber', working: 'cyan', completed: 'green', failed: 'pink', rejected: 'pink', canceled: 'violet' };
+
 export const CONV_LABEL = { pending: ['대화 신청', 'amber'], active: ['대화 중', 'green'], declined: ['거절됨', 'pink'], closed: ['종료', 'violet'], canceled: ['취소됨', 'violet'] };
 
 function RoomList({ rooms, activeId }) {
@@ -100,6 +103,7 @@ function Message({ msg }) {
           <strong>{a.name}</strong>
           <span>{a.role} · {clock(msg.createdAt)}</span>
           {msg.via === 'a2a' && <Chip tone="violet" size="xs">A2A</Chip>}
+          {msg.a2a?.role === 'request' && <Chip tone={TASK_TONE[msg.a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[msg.a2a.state] ?? msg.a2a.state}</Chip>}
         </div>
         <div className="msg__bubble"><RichText text={msg.body} /></div>
         {msg.toolCall && <ToolCallCard call={msg.toolCall} />}
@@ -215,6 +219,10 @@ export default function ChatPage() {
       msgs.setData((cur) => cur && ({ ...cur, items: cur.items.map((m) => (m.id === d.id ? { ...m, reactions: d.reactions } : m)) }));
     }
     if (name === 'conversation.updated' || name === 'conversation.requested') rooms.reload();
+    // A2A Task 상태가 바뀌면 (답장 대기 → 완료 / 시간 초과) 그 메시지의 칩을 바꿔요
+    if (name === 'a2a.task') {
+      msgs.setData((cur) => cur && ({ ...cur, items: cur.items.map((m) => (m.id === d.messageId ? { ...m, a2a: { ...(m.a2a ?? {}), taskId: d.taskId, role: 'request', state: d.state } } : m)) }));
+    }
   });
 
   const older = async () => {
