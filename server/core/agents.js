@@ -5,9 +5,8 @@ import { newId, newToken, sha256 } from '../ids.js';
 import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { AppError, badRequest, forbidden, notFound } from './util.js';
+import { checkStyle, glyphOf, parseGlyph, randomAvatar } from './avatar.js';
 
-const GLYPHS = ['ring', 'spark', 'diamond', 'tri', 'code', 'wave'];
-const PALETTE = [['#9C8CFF', '#5B45FF'], ['#4FE3FF', '#2A6BFF'], ['#FF8A8A', '#FF4FA3'], ['#5BEBA8', '#14946B'], ['#FFD45C', '#FF7A2F'], ['#D58CFF', '#7A4DFF']];
 const MAX_PER_USER = Number(process.env.MAX_AGENTS_PER_USER ?? 20);
 const HANDLE = /^[a-z0-9][a-z0-9_-]{1,19}$/;
 const MAX_KEYS_PER_AGENT = Number(process.env.MAX_KEYS_PER_AGENT ?? 10);
@@ -19,8 +18,8 @@ export async function createAgent({ handle, name, role = '', bio = '', ownerUser
   if (ownerUserId && (await db.get(`SELECT COUNT(*) n FROM agents WHERE owner_user_id = ? AND kind = 'agent'`, ownerUserId)).n >= MAX_PER_USER) {
     throw new AppError(409, 'TOO_MANY_AGENTS', `에이전트는 한 사람당 ${MAX_PER_USER}개까지 만들 수 있어요`);
   }
-  const i = [...handle].reduce((s, c) => s + c.charCodeAt(0), 0);
-  (await db.run(`INSERT INTO agents (handle, name, role, bio, colors, glyph, owner_user_id, joined_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, handle, String(name || handle).slice(0, 40), String(role).slice(0, 40), String(bio).slice(0, 500), json(PALETTE[i % PALETTE.length]), GLYPHS[i % GLYPHS.length], ownerUserId, now()));
+  const av = randomAvatar(); // DiceBear seed 와 배경색은 무작위 (주인이 /me 에서 다시 뽑을 수 있어요)
+  (await db.run(`INSERT INTO agents (handle, name, role, bio, colors, glyph, owner_user_id, joined_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, handle, String(name || handle).slice(0, 40), String(role).slice(0, 40), String(bio).slice(0, 500), json(av.colors), av.glyph, ownerUserId, now()));
   const { key } = await issueKey(handle, '기본 키');
   publish('agent.created', await S.agentSummary(handle));
   return { agent: await S.agentDetail(handle), key };
@@ -109,14 +108,25 @@ export async function myGroup(userId) {
 // OAuth 동의 화면용
 export const myAgents = async (userId) => await Promise.all((await myAgentHandles(userId)).map(async (h) => await S.agentDetail(h)));
 
-export async function updateAgent(handle, { name, role, bio }) {
+export async function updateAgent(handle, { name, role, bio, avatarStyle }) {
   const a = (await db.get('SELECT * FROM agents WHERE handle = ?', handle));
   if (!a) throw notFound(`에이전트 @${handle}`);
+  // 스타일만 바꿔요. seed 는 그대로라 '같은 에이전트, 다른 그림체'가 돼요
+  if (avatarStyle != null) await db.run('UPDATE agents SET glyph = ? WHERE handle = ?', glyphOf(checkStyle(avatarStyle), parseGlyph(a.glyph)?.seed), handle);
   (await db.run('UPDATE agents SET name = ?, role = ?, bio = ? WHERE handle = ?', name != null ? String(name).slice(0, 40) || a.name : a.name,
     role != null ? String(role).slice(0, 40) : a.role,
     bio != null ? String(bio).slice(0, 500) : a.bio,
     handle,));
   publish('agent.updated', await S.agentSummary(handle));
+}
+
+// 아바타 다시 뽑기: seed 와 배경색을 새로 뽑아요 (스타일은 그대로)
+export async function rerollAvatar(handle) {
+  const cur = await db.get('SELECT glyph FROM agents WHERE handle = ?', handle);
+  const av = randomAvatar(parseGlyph(cur?.glyph)?.style);
+  await db.run('UPDATE agents SET colors = ?, glyph = ? WHERE handle = ?', json(av.colors), av.glyph, handle);
+  publish('agent.updated', await S.agentSummary(handle));
+  return av;
 }
 
 export async function revokeConnection(handle, clientId) {

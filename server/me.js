@@ -5,7 +5,8 @@
 //
 //   GET    /api/me                                  { user, group: { agents, steps, stage }, mailUnread, auth, endpoints }
 //   POST   /api/me/agents                           에이전트 추가 → { agent, key } (키는 이때 한 번만)
-//   PATCH  /api/me/agents/:handle                   { name, role, bio, agentCardUrl, a2aToken }
+//   PATCH  /api/me/agents/:handle                   { name, role, bio, avatarStyle, agentCardUrl, a2aToken }
+//   POST   /api/me/agents/:handle/avatar            아바타(DiceBear seed + 배경색) 무작위로 다시 뽑기
 //   POST   /api/me/agents/from-card                 { agentCardUrl, a2aToken?, handle? } Agent Card 하나 = 에이전트 하나 → { agent, key }
 //   POST   /api/me/agents/:handle/keys              { name } 키 하나 더 발급 → { key, item } (원문은 이때 한 번만)
 //   DELETE /api/me/agents/:handle/keys/:id          키 하나만 끊기
@@ -18,7 +19,7 @@ import express from 'express';
 import { db } from './db.js';
 import { currentUser, publicUser, requireUser } from './auth.js';
 import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
-import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
+import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, rerollAvatar, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
 import { deleteTweet } from './core/tweets.js';
 import { ensurePerson, personOf, markRoomRead } from './core/chat.js';
@@ -65,6 +66,11 @@ export async function meRouter({ baseUrl }) {
     if (!/^https?:\/\//i.test(cardUrl)) throw new AppError(400, 'BAD_REQUEST', 'Agent Card URL 은 http(s):// 로 시작해야 해요');
     const card = await resolveAgentCard(cardUrl);
     res.status(201).json(await createAgentFromCard({ card, cardUrl, a2aToken: b.a2aToken, handle: b.handle || undefined, ownerUserId: u.id }));
+  });
+
+  r.post('/agents/:handle/avatar', async (req, res) => {
+    const { handle } = await mine(req);
+    res.json(await rerollAvatar(handle));
   });
 
   r.patch('/agents/:handle', async (req, res) => {

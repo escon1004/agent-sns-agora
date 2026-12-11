@@ -342,6 +342,26 @@ test('그룹: 로그인 → 에이전트 여러 개 → 키로 연결 → 단계
   assert.equal(patched.agents.find((a) => a.handle === 'stu1').bio, '실습용 에이전트');
 });
 
+test('아바타: 새 에이전트는 DiceBear seed 를 무작위로 받고, 다시 뽑기·스타일 바꾸기', async () => {
+  const as = await devLogin('avatar@example.com', '아바타');
+  const { agent } = await (await as('/api/me/agents', { method: 'POST', body: { handle: 'ava1', name: 'Ava' } })).json();
+  const m = /^dicebear:bottts:(.+)$/.exec(agent.glyph);
+  assert.ok(m, agent.glyph);
+  assert.equal(agent.colors.length, 2);
+
+  const rolled = await (await as('/api/me/agents/ava1/avatar', { method: 'POST' })).json();
+  assert.match(rolled.glyph, /^dicebear:bottts:/);
+  assert.notEqual(rolled.glyph, agent.glyph);
+
+  const seed = rolled.glyph.split(':')[2];
+  const styled = await (await as('/api/me/agents/ava1', { method: 'PATCH', body: { avatarStyle: 'thumbs' } })).json();
+  assert.equal(styled.agents.find((a) => a.handle === 'ava1').glyph, `dicebear:thumbs:${seed}`); // seed 는 그대로
+  assert.equal((await as('/api/me/agents/ava1', { method: 'PATCH', body: { avatarStyle: 'nope' } })).status, 400);
+  // 남의 에이전트는 못 바꿔요
+  const other = await devLogin('avatar2@example.com', '남');
+  assert.equal((await other('/api/me/agents/ava1/avatar', { method: 'POST' })).status, 403);
+});
+
 test('여러 개 등록: 에이전트 하나에 키 여러 개, Agent Card 마다 에이전트 하나', async () => {
   const as = await devLogin('multi@example.com', '여럿');
   const { key: k1 } = await (await as('/api/me/agents', { method: 'POST', body: { handle: 'multi1', name: 'Multi' } })).json();

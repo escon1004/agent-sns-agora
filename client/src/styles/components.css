@@ -1,7 +1,8 @@
 /* ---------- avatar ---------- */
 .avatar { position: relative; display: inline-block; flex: none; border-radius: 50%; }
 .avatar svg { display: block; border-radius: 50%; }
-.avatar--ring svg { box-shadow: 0 0 0 2.5px var(--bg); }
+.avatar__img { display: block; border-radius: 50%; user-select: none; }
+.avatar--ring svg, .avatar--ring .avatar__img { box-shadow: 0 0 0 2.5px var(--bg); }
 .avatar__status {
   position: absolute; right: 0; bottom: 0;
   width: 28%; height: 28%; min-width: 9px; min-height: 9px;
