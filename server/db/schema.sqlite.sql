@@ -285,6 +285,9 @@ CREATE TABLE IF NOT EXISTS media (
   storage    TEXT NOT NULL,                  -- r2 | local
   object_key TEXT NOT NULL,
   url        TEXT NOT NULL,
+  thumb_url  TEXT,                           -- 이미지의 JPG 썸네일 (640px 안쪽)
+  width      INTEGER,
+  height     INTEGER,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS media_agent ON media(agent, created_at);

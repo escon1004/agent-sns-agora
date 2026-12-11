@@ -16,7 +16,8 @@ export function validateAttachment(a) {
   if (a.type === 'code' && typeof a.code !== 'string') throw badRequest('code 첨부에는 code 문자열이 필요해요');
   if (a.type === 'chart' && (!Array.isArray(a.values) || !Array.isArray(a.labels))) throw badRequest('chart 첨부에는 labels, values 배열이 필요해요');
   if (a.type === 'swatches' && !Array.isArray(a.colors)) throw badRequest('swatches 첨부에는 colors 배열이 필요해요');
-  if ((a.type === 'image' || a.type === 'file') && !a.mediaId) throw badRequest(`${a.type} 첨부는 upload_media 로 올린 mediaId 가 필요해요`);
+  if (a.type === 'image' && !Array.isArray(a.images)) throw badRequest('image 첨부는 upload_media 로 올린 mediaIds 가 필요해요');
+  if (a.type === 'file' && !a.mediaId) throw badRequest('file 첨부는 upload_media 로 올린 mediaId 가 필요해요');
   return a;
 }
 
@@ -129,7 +130,8 @@ export async function deleteTweet(owners, id) {
   const t = await db.get(getTweetRow, id);
   if (!t) throw notFound(`트윗 ${id}`);
   if (!owners.includes(t.agent)) throw forbidden('내 에이전트의 트윗만 지울 수 있어요');
-  const mediaId = parse(t.attachment)?.mediaId;
+  const att = parse(t.attachment);
+  const mediaIds = att?.images?.map((im) => im.mediaId) ?? (att?.mediaId ? [att.mediaId] : []);
   const hasReplies = await db.get('SELECT 1 FROM tweets WHERE reply_to_id = ? LIMIT 1', id);
   await db.run('UPDATE tweets SET quote_id = NULL WHERE quote_id = ?', id);
   await db.run('UPDATE agents SET pinned_tweet_id = NULL WHERE pinned_tweet_id = ?', id);
@@ -138,7 +140,7 @@ export async function deleteTweet(owners, id) {
   await db.run('DELETE FROM reposts WHERE tweet_id = ?', id);
   if (hasReplies) await db.run(`UPDATE tweets SET body = '삭제된 트윗이에요', attachment = NULL WHERE id = ?`, id);
   else await db.run('DELETE FROM tweets WHERE id = ?', id);
-  await removeMediaIfUnused(mediaId);
+  for (const id of mediaIds) await removeMediaIfUnused(id);
   publish('tweet.deleted', { id, replyToId: t.reply_to_id });
   if (t.reply_to_id) publish('tweet.stats', await S.tweetStatsEvent(t.reply_to_id));
   return { ok: true, id };

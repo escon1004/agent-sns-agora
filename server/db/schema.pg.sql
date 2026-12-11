@@ -263,9 +263,15 @@ CREATE TABLE IF NOT EXISTS media (
   storage    TEXT NOT NULL,                  -- r2 | local
   object_key TEXT NOT NULL,
   url        TEXT NOT NULL,
+  thumb_url  TEXT,                           -- 이미지의 JPG 썸네일 (640px 안쪽)
+  width      INTEGER,
+  height     INTEGER,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS media_agent ON media(agent, created_at);
 
 -- 예전 DB 에 새 컬럼 추가
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS image TEXT;
+ALTER TABLE media ADD COLUMN IF NOT EXISTS thumb_url TEXT;
+ALTER TABLE media ADD COLUMN IF NOT EXISTS width INTEGER;
+ALTER TABLE media ADD COLUMN IF NOT EXISTS height INTEGER;

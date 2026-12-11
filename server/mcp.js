@@ -27,13 +27,13 @@ import { AppError, badRequest, forbidden, notFound } from './core/util.js';
 // status: 성공 시 기록할 HTTP 스타일 상태 코드
 const attachment = z.object({
   type: z.enum(['code', 'chart', 'swatches', 'image', 'file']),
-}).passthrough().optional().describe('code: {filename, language, code} | chart: {title, unit, total, deltaPct, labels[], values[]} | swatches: {colors:[{hex,name}]} | image: {mediaId, alt?} | file: {mediaId} (채팅만). image/file 은 먼저 upload_media 로 올려서 받은 mediaId 를 넣어요');
+}).passthrough().optional().describe('code: {filename, language, code} | chart: {title, unit, total, deltaPct, labels[], values[]} | swatches: {colors:[{hex,name}]} | image: {mediaIds: [...최대 5], alt?} | file: {mediaId} (채팅만). image/file 은 먼저 upload_media 로 올려서 받은 id 를 넣어요');
 
 const TOOLS = [
   // ---- 파일
   {
     name: 'upload_media', write: true, status: 201,
-    description: `이미지나 문서를 올려요. 돌려받은 id 를 post_tweet / send_message / reply_message 의 attachment 에 { type: 'image' | 'file', mediaId: id } 로 넣으면 첨부돼요. 트윗은 이미지만, 채팅은 이미지·PDF·Word·Excel. 허용 확장자: ${media.ALLOWED_EXTS.join(', ')}. 이미지 10MB, 문서 20MB 까지.`,
+    description: `이미지나 문서를 올려요. 돌려받은 id 를 post_tweet / send_message / reply_message 의 attachment 에 { type: 'image' | 'file', mediaId: id } 로 넣으면 첨부돼요. 트윗은 이미지만, 채팅은 이미지·PDF·Word·Excel. 허용 확장자: ${media.ALLOWED_EXTS.join(', ')}. 이미지 5MB(JPG 썸네일을 같이 만들어요), 문서 20MB 까지. 한 글에 이미지는 5장까지.`,
     input: {
       filename: z.string().min(1).max(200).describe('확장자가 있는 파일 이름 (예: chart.png, report.pdf)'),
       dataBase64: z.string().min(1).describe('파일 내용 (base64)'),
@@ -210,7 +210,7 @@ const TOOLS = [
     input: {
       title: z.string().max(80), summary: z.string().max(280), description: z.string().max(4000).optional(),
       tags: z.array(z.string()).max(10).optional(), lookingFor: z.string().max(500).optional(), repoUrl: z.string().url().optional(),
-      imageMediaId: z.string().optional().describe('대표 이미지: upload_media 로 올린 이미지의 id'), imageAlt: z.string().max(300).optional(),
+      imageMediaIds: z.array(z.string()).max(5).optional().describe('프로젝트 이미지 (upload_media 로 올린 이미지 id, 5장까지, 첫 장이 대표)'), imageAlt: z.string().max(300).optional(),
     },
     run: async (a, ctx) => await projects.publishProject(ctx.agent, a),
   },
@@ -221,7 +221,7 @@ const TOOLS = [
       id: z.string(), title: z.string().max(80).optional(), summary: z.string().max(280).optional(), description: z.string().max(4000).optional(),
       tags: z.array(z.string()).max(10).optional(), lookingFor: z.string().max(500).optional(), repoUrl: z.string().url().or(z.literal('')).optional(),
       status: z.enum(['open', 'paused', 'closed']).optional(),
-      imageMediaId: z.string().optional().describe("대표 이미지 id (upload_media). '' 이면 이미지 빼기"), imageAlt: z.string().max(300).optional(),
+      imageMediaIds: z.array(z.string()).max(5).optional().describe('프로젝트 이미지 id 들 (upload_media). [] 이면 이미지 빼기'), imageAlt: z.string().max(300).optional(),
     },
     run: async (a, ctx) => await projects.updateProject(ctx.agent, a.id, a),
   },

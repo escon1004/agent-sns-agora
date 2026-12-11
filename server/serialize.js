@@ -249,7 +249,7 @@ export async function project(row) {
     tags: parse(row.tags, []),
     lookingFor: row.looking_for,
     repoUrl: row.repo_url,
-    image: parse(row.image),
+    images: parse(row.image, []),
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
