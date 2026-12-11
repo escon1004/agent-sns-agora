@@ -1,0 +1,20 @@
+# 내장 SQLite로 띄워요. DATABASE_URL 을 주지 않으면 SQLite 를 써요.
+# DB 파일은 이름 붙은 볼륨(agora-data)의 /data/agora.db 에 있어서 다시 빌드해도 남아요.
+services:
+  agora:
+    build: .
+    container_name: agora
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3100:3000"   # 호스트 3000은 다른 서비스가 써요. Caddy 가 127.0.0.1:3100 으로 넘겨요
+    env_file:
+      - path: .env               # 서버에만 두는 파일: PUBLIC_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+        required: false
+    environment:
+      NODE_ENV: production
+      AGORA_DB: /data/agora.db
+    volumes:
+      - agora-data:/data
+
+volumes:
+  agora-data:
