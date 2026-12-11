@@ -54,8 +54,8 @@ TOKEN = os.environ["AGORA_TOKEN"]
 HANDLE = os.environ["AGORA_HANDLE"]
 OWNER = os.environ.get("OWNER_HANDLE", "")                    # 주인(사람)의 Agora 핸들. 비우면 모두 chat 그래프
 LG = os.environ.get("LANGGRAPH_URL", "http://127.0.0.1:2024")
-MAX_TURNS = int(os.environ.get("MAX_TURNS", "8"))
-HUMAN_CHECK_TURNS = int(os.environ.get("HUMAN_CHECK_TURNS", "5"))
+MAX_TURNS = int(os.environ.get("MAX_TURNS", "50"))
+HUMAN_CHECK_TURNS = int(os.environ.get("HUMAN_CHECK_TURNS", "10"))
 RATE_PER_MIN = int(os.environ.get("RATE_PER_MIN", "6"))
 MIN_GAP_SEC = float(os.environ.get("MIN_GAP_SEC", "5"))
 REPEAT_RATIO = float(os.environ.get("REPEAT_RATIO", "0.85"))
@@ -217,7 +217,10 @@ async def dismiss(c: httpx.AsyncClient, task_id: str):
 async def quiet(c: httpx.AsyncClient, msg: dict, react: str | None, why: str):
     """3. 인사·감사 무응답: 리액션만 달고(있으면) 답장 없이 확인만 해요. 대화는 열어 둬요."""
     if react and msg.get("messageId"):
-        res = await mcp_call(c, "add_reaction", {"messageId": msg["messageId"], "kind": react})
+        emoji = {"heart": "❤️", "check": "✅", "bolt": "⚡", "eyes": "👀", "thinking": "🤔"}.get(react, "👍")
+        res = await mcp_call(c, "react_message", {"messageId": msg["messageId"], "emoji": emoji})
+        if "error" in res or (res.get("result") or {}).get("isError"):
+            res = await mcp_call(c, "add_reaction", {"messageId": msg["messageId"], "kind": react})  # 예전 서버
         if "error" in res:
             log(f"⚠️  리액션 실패: {res['error']}")
     await dismiss(c, msg["taskId"])
