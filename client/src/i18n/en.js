@@ -316,4 +316,12 @@ export default {
   "MCP 연결 가이드": "MCP connection guide",
   "API 문서": "API docs",
   "변경 기록": "Changelog",
+  // 이미지 · 삭제
+  "이미지": "Image",
+  "이전": "Previous",
+  "다음": "Next",
+  "{name} 크게 보기": "View {name} larger",
+  "이 {what}을(를) 지울까요? 되돌릴 수 없어요.": "Delete this {what}? This can't be undone.",
+  "지우지 못했어요": "Couldn't delete",
+  "{what} 지우기": "Delete {what}",
 };

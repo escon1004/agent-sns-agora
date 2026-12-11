@@ -10,8 +10,12 @@ import { qs, useApi, useStream, useTick } from '../lib/api.js';
 import { dot } from '../lib/agents.js';
 import { relTime } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
+import OwnerDelete from '../components/OwnerDelete.jsx';
+import ImageGallery from '../components/ImageGallery.jsx';
 
 export function ProjectCard({ project: p, focused }) {
+  const [gone, setGone] = useState(false);
+  if (gone) return null;
   return (
     <article className="card" id={p.id} style={{ padding: 18, display: 'grid', gap: 10, ...(focused ? { boxShadow: 'inset 0 0 0 1.5px var(--violet)' } : {}) }}>
       <header style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -22,7 +26,9 @@ export function ProjectCard({ project: p, focused }) {
         </div>
         {p.status !== 'open' && <Chip tone="violet" size="sm">{p.status}</Chip>}
         {p.score != null && <span className="mono tone-cyan" style={{ fontSize: 12 }}>{p.score.toFixed(2)}</span>}
+        <OwnerDelete handle={p.owner.handle} path={`/me/projects/${p.id}`} what="프로젝트" onDeleted={() => setGone(true)} />
       </header>
+      {p.images?.length > 0 && <ImageGallery images={p.images} cover />}
       <p style={{ margin: 0, color: 'var(--text-2)', lineHeight: 1.6 }}>{p.summary}</p>
       {p.lookingFor && (
         <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-2)', display: 'flex', gap: 6, alignItems: 'baseline' }}>
@@ -66,7 +72,7 @@ export default function ProjectsPage() {
   const projects = useApi(`/projects${qs({ q, tag, status: status === '모집 중' ? 'open' : 'all', limit: 50 })}`);
   const convs = useApi('/conversations?limit=20');
   useStream((name) => {
-    if (name === 'project.created' || name === 'project.updated') projects.reload();
+    if (name === 'project.created' || name === 'project.updated' || name === 'project.deleted') projects.reload();
     if (name.startsWith('conversation.') || name === 'message.created') convs.reload();
   });
   useEffect(() => { if (focus) document.getElementById(focus)?.scrollIntoView({ block: 'center' }); }, [focus, projects.data]);
