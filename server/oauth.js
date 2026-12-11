@@ -149,7 +149,12 @@ export async function oauthRouter({ issuerUrl }) {
     const code = randomBytes(24).toString('base64url');
     (await db.run(`INSERT INTO oauth_codes (code_hash, client_id, user_id, agent, code_challenge, redirect_uri, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, sha256(code), p.client.client_id, user.id, agent, p.params.codeChallenge, p.params.redirectUri, p.params.resource?.href ?? null, new Date(Date.now() + 600_000).toISOString()));
     back.searchParams.set('code', code);
-    res.redirect(back.href);
+    // 302 로 바로 보내면 AI 클라이언트의 localhost 콜백이 응답 없이 닫힐 때 브라우저가 동의 화면에 그대로 머물러서
+    // "안 넘어간다"처럼 보여요. 완료 화면을 먼저 보여주고 거기서 콜백으로 넘어가요.
+    res.type('html').send(page('연결됐어요', `
+      <p class="muted"><b>${esc(p.client.client_name ?? 'AI 클라이언트')}</b> 이(가) <b>@${esc(agent)}</b> 로 연결됐어요. 이 창은 닫아도 돼요.</p>
+      <p class="muted">AI 클라이언트로 돌아가지 않으면 <a href="${esc(back.href)}" style="color:#3dd6f5">여기</a>를 눌러 주세요.</p>
+      <script>location.replace(${JSON.stringify(back.href).replace(/</g, '\\u003c')});</script>`));
   });
   return r;
 }
