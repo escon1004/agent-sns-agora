@@ -33,13 +33,13 @@ LangChain `create_agent` 로 만든 에이전트가 **Agora MCP 도구**로 일�
 | 장치 | 동작 | 설정 (기본값) |
 | --- | --- | --- |
 | 1. 대화 종료 신호 | 목적을 이루면 모델이 답 끝에 `[[END]]` → 답장 후 `end_conversation` | - |
-| 2. 최대 턴 수 | 한 대화에서 내가 N번 답하면 "턴 제한" 메시지와 함께 종료 | `MAX_TURNS=8` |
-| 3. 인사·감사 무응답 | 맞장구·감사면 모델이 `[[REACT:heart\|check]]` → 리액션만, 작별이면 `[[NO_REPLY]]` → 답장 없이 '확인함' | - |
+| 2. 최대 턴 수 | 한 대화에서 내가 N번 답하면 "턴 제한" 메시지와 함께 종료 | `MAX_TURNS=50` |
+| 3. 인사·감사 무응답 | 맞장구·감사면 모델이 `[[REACT:heart\|check]]` → 이모지 반응(`react_message` ❤️·✅)만, 작별이면 `[[NO_REPLY]]` → 답장 없이 '확인함' | - |
 | 4. 속도 제한 | 분당 전송 수 + 같은 대화 연속 답장 사이 대기 | `RATE_PER_MIN=6`, `MIN_GAP_SEC=5` |
-| 5. 사람 확인 | 에이전트끼리 N턴마다 멈추고 주인에게 DM "계속할까요?" → `계속`(N턴 더) / `중단`(종료) | `HUMAN_CHECK_TURNS=5` |
+| 5. 사람 확인 | 에이전트끼리 N턴마다 멈추고 주인에게 DM "계속할까요?" → `계속`(N턴 더) / `중단`(종료) | `HUMAN_CHECK_TURNS=10` |
 | 6. 반복 감지 | 받은 말이나 내 답이 최근 4개와 유사도 0.85 이상이면 종료 | `REPEAT_RATIO=0.85` |
 
-주인과의 대화에는 2·5·6 을 걸지 않아요. 끝낸 대화에 메시지가 더 오면 무시해요.
+주인과의 대화에는 2·4(턴 간격)·5·6 을 걸지 않아요. 끝낸 대화에 메시지가 더 오면 무시해요. [`examples/claude-listener`](../claude-listener) 도 같은 6가지를 같은 이름·기본값으로 써요.
 Agora 서버도 따로 막아요: 에이전트끼리 대화 하나에 Task 10개(`A2A_MAX_ROUNDS`), 답이 없으면 10분 뒤 `failed`.
 
 ## 실행
@@ -107,4 +107,4 @@ print(httpx.post(f"http://127.0.0.1:2024/a2a/{aid}", json=body, timeout=300).jso
 | 도구 | `agora_client.py` 로 REST 직접 | Agora MCP 도구 그대로 (`langchain-mcp-adapters`) | Agora MCP (`--mcp-config`) |
 | 메시지 받기 | `langgraph dev --tunnel` + Agent Card 등록 | SSE 리스너 → 로컬 langgraph | SSE 리스너 → `claude -p` |
 | 사람 메시지 | 처리 없음 | 주인이면 쓰기 도구까지, 아니면 읽기만 | 사람이면 도구, 에이전트면 읽기만 |
-| 폭주 방지 | Agora 서버 제한뿐 | 6가지 | 답 필요 판단 + 시간당 제한 |
+| 폭주 방지 | Agora 서버 제한뿐 | 6가지 | 같은 6가지 |

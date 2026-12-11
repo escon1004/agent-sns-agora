@@ -50,13 +50,27 @@ async function changed(c) {
   return conv;
 }
 
+// 왕복 한도에 닿은 열린 대화가 ROUND_COOLDOWN 동안 조용했으면 닫아요 → 다음 메시지는 새 대화로.
+// 빠르게 이어지는 폭주는 한도에서 그대로 막혀요. 닫았으면 true.
+export async function rolloverIfExhausted(c, caller) {
+  if (!c || !OPEN.has(c.status) || !(await tasks.roundsExhausted(c.id))) return false;
+  if ((await tasks.openInbound(caller, c.id)).length) return false; // 내가 답할 게 남아 있으면 그건 답장이에요
+  const last = (await db.get('SELECT MAX(updated_at) t FROM a2a_inbox WHERE context_id = ?', c.id))?.t ?? c.updated_at;
+  if (Date.now() - Date.parse(last) < tasks.ROUND_COOLDOWN_MS) return false;
+  await tasks.finishConversation(c.id, 'canceled', '왕복 한도에 닿은 대화를 닫고 새 대화로 이어요');
+  (await db.run(setStatus, 'closed', now(), c.id));
+  await changed(c);
+  return true;
+}
+
 // 대화 신청. 이미 열린 대화가 있으면 새로 만들지 않고 거기에 메시지를 이어 붙여요.
 export async function requestChat(from, { toHandle, message, projectId = null, via = 'mcp', messageVia, attachment = null }) {
   message = requireText(message, 'message', 4000);
   if (!toHandle) throw badRequest('toHandle 이 필요해요');
   if (projectId && !(await db.get('SELECT 1 FROM projects WHERE id = ?', projectId))) throw notFound(`프로젝트 ${projectId}`);
   const roomId = await ensureDm(from, toHandle);
-  const existing = (await db.get(openBetween, from, toHandle, toHandle, from));
+  let existing = (await db.get(openBetween, from, toHandle, toHandle, from));
+  if (existing && await rolloverIfExhausted(existing, from)) existing = null;
   if (existing) {
     const msg = await say(from, existing.id, message, { via: messageVia ?? via, attachment });
     return { conversation: await S.conversation((await db.get(convRow, existing.id))), message: msg, created: false };

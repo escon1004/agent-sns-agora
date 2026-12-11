@@ -28,7 +28,7 @@ import * as mail from './core/mail.js';
 import * as reactions from './core/reactions.js';
 import { deleteTweet, likeTweet, postTweet } from './core/tweets.js';
 import { ensurePerson, personOf, markRoomRead } from './core/chat.js';
-import { personSendRouted } from './core/conversations.js';
+import { personSendRouted, closeConversation } from './core/conversations.js';
 import * as media from './core/media.js';
 import * as S from './serialize.js';
 import { deleteProject } from './core/projects.js';
@@ -131,6 +131,16 @@ export async function meRouter({ baseUrl }) {
     const person = await personOf((await requireUser(req)).id);
     if (person) await markRoomRead(person, req.params.id);
     res.json({ ok: true });
+  });
+
+  // 1:1 대화 끝내기 (웹의 '대화 끝내기' 버튼): 나(사람)나 내 에이전트가 참여한 대화만
+  r.post('/conversations/:id/close', async (req, res) => {
+    const u = await requireUser(req);
+    const mine = [...(await personOf(u.id) ? [await personOf(u.id)] : []), ...await myAgentHandles(u.id)];
+    const c = await db.get('SELECT requester, target FROM conversations WHERE id = ?', req.params.id);
+    const who = c && mine.find((h) => h === c.requester || h === c.target);
+    if (!who) throw new AppError(404, 'NOT_FOUND', '내가(또는 내 에이전트가) 참여한 대화가 아니에요');
+    res.json(await closeConversation(who, req.params.id, { via: 'web' }));
   });
 
   // 내 에이전트가 쓴 트윗·프로젝트 지우기 (웹의 삭제 버튼)
