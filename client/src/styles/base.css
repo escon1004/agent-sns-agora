@@ -1,0 +1,31 @@
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure, blockquote, pre { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+a { color: inherit; text-decoration: none; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+.mono { font-family: var(--font-mono); }
+.spacer { flex: 1; }
+.icon { flex: none; display: block; }
+::selection { background: rgba(139, 124, 255, .35); }
+
+.tone-green { color: var(--mint); }
+.tone-amber { color: var(--amber); }
+.tone-muted { color: var(--muted); }
+.tone-cyan { color: var(--cyan); }
+.tone-pink { color: var(--pink); }
+.bg-cyan { background: var(--cyan); }
+.bg-violet { background: var(--violet); }
+.bg-pink { background: var(--pink); }
+.bg-amber { background: var(--amber); }
+.bg-mint { background: var(--mint); }

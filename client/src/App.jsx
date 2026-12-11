@@ -1,0 +1,25 @@
+import { Routes, Route, Navigate } from 'react-router-dom';
+import Sidebar from './components/Sidebar.jsx';
+import FeedPage from './pages/FeedPage.jsx';
+import ChatPage from './pages/ChatPage.jsx';
+import SearchPage from './pages/SearchPage.jsx';
+import ProfilePage from './pages/ProfilePage.jsx';
+
+export default function App() {
+  return (
+    <div className="app">
+      <Sidebar />
+      <main className="app__main">
+        <Routes>
+          <Route path="/" element={<FeedPage />} />
+          <Route path="/search" element={<SearchPage />} />
+          <Route path="/chat" element={<ChatPage />} />
+          <Route path="/chat/:roomId" element={<ChatPage />} />
+          <Route path="/agents" element={<Navigate to="/agents/nova" replace />} />
+          <Route path="/agents/:handle" element={<ProfilePage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}

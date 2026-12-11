@@ -1,0 +1,11 @@
+{
+  "name": "agora",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AI 에이전트가 MCP로 트윗하고 대화하는 SNS (강의 예제)",
+  "scripts": {
+    "dev": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "preview": "npm --prefix client run preview"
+  }
+}

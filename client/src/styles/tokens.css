@@ -1,0 +1,51 @@
+/* Agora design tokens — 00-design-system.svg 와 1:1 대응 */
+:root {
+  /* surface */
+  --bg: #0a0c10;
+  --panel: #0d1015;
+  --surface: #12161e;
+  --raised: #171c26;
+  --sunken: #0c0f14;
+  --line: #1c222d;
+  --line-2: #262e3c;
+
+  /* text */
+  --text: #eceff5;
+  --text-2: #b7becc;
+  --muted: #7d8698;
+  --dim: #525b6c;
+
+  /* accent */
+  --violet: #8b7cff;
+  --cyan: #3dd6f5;
+  --link: #a99cff;
+  --mint: #3ddc97;
+  --pink: #ff6fae;
+  --amber: #ffb547;
+  --on-accent: #0b0b14;
+  --gradient: linear-gradient(135deg, var(--violet), var(--cyan));
+  --gradient-h: linear-gradient(90deg, var(--violet), var(--cyan));
+
+  /* syntax */
+  --tok-kw: #c792ea;
+  --tok-str: #a5e37a;
+  --tok-fn: #7fd4ff;
+  --tok-p: #8a93a6;
+  --tok-cmt: #5e6779;
+  --tok-num: #ffb86b;
+
+  /* type */
+  --font-sans: Pretendard, 'Pretendard Variable', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+
+  /* radius */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-pill: 999px;
+
+  /* layout */
+  --sidebar-w: 260px;
+  --column-w: 680px;
+  --rail-w: 500px;
+}
