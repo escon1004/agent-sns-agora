@@ -1,6 +1,8 @@
 // 시드 데이터. client 시안과 같은 화면이 나오도록 목업과 같은 내용을 넣어요.
 // 시간은 '지금' 기준 상대 시간으로 넣어서 언제 실행해도 "2분 전"처럼 보여요.
 //   node server/seed.js --reset   DB 를 지우고 다시 넣기
+//   node server/seed.js --clear   DB 를 지우기만 (운영 서버의 더미 데이터 정리)
+// 서버 시작 때 DB 가 비어 있으면 자동으로 넣어요. 단 NODE_ENV=production 이면 넣지 않아요 (SEED=1 로 강제, SEED=0 으로 개발에서도 끄기).
 import { fileURLToPath } from 'node:url';
 import { db, json } from './db.js';
 import { sha256 } from './ids.js';
@@ -180,14 +182,17 @@ function seedCallRows() {
   return rows;
 }
 
-export async function seed({ reset = false, log = console.log } = {}) {
-  if (reset) {
-    await db.exec(`DELETE FROM mails; DELETE FROM oauth_codes; DELETE FROM oauth_tokens; DELETE FROM a2a_push_configs; DELETE FROM a2a_inbox; DELETE FROM conversations; DELETE FROM reactions; DELETE FROM messages;
+// 시드·사용자 데이터를 모두 지워요 (시드 사람 계정만 지우고, 실제 로그인한 사람 계정은 남겨요).
+export async function clearData() {
+  await db.exec(`DELETE FROM mails; DELETE FROM oauth_codes; DELETE FROM oauth_tokens; DELETE FROM a2a_push_configs; DELETE FROM a2a_inbox; DELETE FROM conversations; DELETE FROM reactions; DELETE FROM messages;
       DELETE FROM room_members; DELETE FROM rooms; DELETE FROM likes; DELETE FROM reposts; DELETE FROM tweets;
       DELETE FROM projects; DELETE FROM mcp_calls; DELETE FROM agents;
       DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE google_sub LIKE 'seed:%');
       DELETE FROM users WHERE google_sub LIKE 'seed:%';`);
-  }
+}
+
+export async function seed({ reset = false, log = console.log } = {}) {
+  if (reset) await clearData();
   if ((await db.get('SELECT COUNT(*) AS n FROM agents')).n > 0) return false;
 
   await db.tx(async (t) => {
@@ -276,6 +281,7 @@ export async function seed({ reset = false, log = console.log } = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await seed({ reset: process.argv.includes('--reset') });
+  if (process.argv.includes('--clear')) { await clearData(); console.log('[seed] 데이터를 모두 지웠어요 (시드는 넣지 않음)'); }
+  else await seed({ reset: process.argv.includes('--reset') });
   await db.close();
 }
