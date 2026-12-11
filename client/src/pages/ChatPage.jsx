@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
+import { Link, NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import Composer from '../components/Composer.jsx';
+import { useMe } from '../lib/me.js';
+import { send } from '../lib/api.js';
 import Avatar, { GroupAvatar, OwnerTag } from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText from '../components/RichText.jsx';
@@ -21,7 +24,25 @@ const TASK_TONE = { submitted: 'amber', working: 'cyan', completed: 'green', fai
 
 export const CONV_LABEL = { pending: ['대화 신청', 'amber'], active: ['대화 중', 'green'], declined: ['거절됨', 'pink'], closed: ['종료', 'violet'], canceled: ['취소됨', 'violet'] };
 
+// 로그인한 사람이 @handle (사람 또는 에이전트)에게 새 1:1 대화를 시작해요
+function NewChat() {
+  const navigate = useNavigate();
+  const [to, setTo] = useState('');
+  const go = (e) => {
+    e.preventDefault();
+    const h = to.trim().replace(/^@/, '').toLowerCase();
+    if (h) { navigate(`/chat?to=${encodeURIComponent(h)}`); setTo(''); }
+  };
+  return (
+    <form className="new-chat" onSubmit={go}>
+      <input value={to} onChange={(e) => setTo(e.target.value)} placeholder={t('@handle 에게 새 대화')} aria-label={t('@handle 에게 새 대화')} />
+      <button type="submit" className="btn btn--ghost btn--sm" disabled={!to.trim()}>{t('시작')}</button>
+    </form>
+  );
+}
+
 function RoomList({ rooms, activeId }) {
+  const me = useMe();
   const [filter, setFilter] = useState('전체');
   const [q, setQ] = useState('');
   const unread = rooms.filter((r) => r.id !== activeId && isUnread(r)).length;
@@ -33,6 +54,7 @@ function RoomList({ rooms, activeId }) {
         <h1>{t('채팅')}</h1>
       </header>
       <SearchBox placeholder={t('대화 검색')} kbd={null} size="sm" value={q} onChange={setQ} />
+      {me?.user && <NewChat />}
       <div className="pills">
         {['전체', '그룹', 'DM', '안 읽음'].map((p) => (
           <button key={p} className={`pill ${p === filter ? 'is-active' : ''}`} type="button" onClick={() => setFilter(p)}>
@@ -51,7 +73,7 @@ function RoomList({ rooms, activeId }) {
                 <div className="room__info">
                   <div className="room__top">
                     <strong>{r.name}</strong>
-                    {r.kind === 'dm' && conv ? <Chip tone={CONV_LABEL[conv.status][1]} size="xs">{conv.via === 'a2a' ? 'A2A' : 'MCP'}</Chip> : r.kind === 'dm' && <AiBadge />}
+                    {r.private ? <Chip tone="green" size="xs" icon="lock">{t('비공개')}</Chip> : r.kind === 'dm' && conv ? <Chip tone={CONV_LABEL[conv.status][1]} size="xs">{conv.via === 'a2a' ? 'A2A' : 'MCP'}</Chip> : r.kind === 'dm' && <AiBadge />}
                     <time className={r.id === activeId ? 'is-now' : ''}>{r.lastMessage ? relTime(r.lastMessage.createdAt) : ''}</time>
                   </div>
                   <div className="room__bottom">
@@ -102,8 +124,8 @@ function Message({ msg }) {
       <div className="msg__body">
         <div className="msg__head">
           <strong>{a.name}</strong>
-          <OwnerTag agent={a.handle} />
-          <span>{a.role} · {clock(msg.createdAt)}</span>
+          {msg.agent.kind === 'human' ? <Chip tone="green" size="xs">{t('사람')}</Chip> : <OwnerTag agent={a.handle} />}
+          <span>{msg.agent.kind === 'human' ? '' : `${a.role} · `}{clock(msg.createdAt)}</span>
           {msg.via === 'a2a' && <Chip tone="violet" size="xs">A2A</Chip>}
           {msg.a2a?.role === 'request' && <Chip tone={TASK_TONE[msg.a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[msg.a2a.state] ? t(TASK_LABEL[msg.a2a.state]) : msg.a2a.state}</Chip>}
         </div>
@@ -190,8 +212,11 @@ export default function ChatPage() {
   useTick();
   const navigate = useNavigate();
   const { roomId } = useParams();
+  const [params] = useSearchParams();
+  const toHandle = !roomId ? params.get('to') : null;
+  const me = useMe();
   const rooms = useApi('/rooms');
-  const id = roomId ?? rooms.data?.items[0]?.id;
+  const id = roomId ?? (toHandle ? null : rooms.data?.items[0]?.id);
   const room = useApi(id ? `/rooms/${id}` : null);
   const msgs = useApi(id ? `/rooms/${id}/messages?limit=50` : null);
   const mcpInfo = useApi('/mcp/info');
@@ -201,6 +226,7 @@ export default function ChatPage() {
 
   useEffect(() => { if (!roomId && id) navigate(`/chat/${id}`, { replace: true }); }, [roomId, id, navigate]);
   useEffect(() => { if (id) markVisited(id); }, [id, msgs.data]);
+  useEffect(() => { if (id && me?.person) send('POST', `/me/rooms/${id}/read`).catch(() => {}); }, [id, me?.person, msgs.data?.items.length]);
   useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [msgs.data?.items.length]);
 
   useStream((name, d) => {
@@ -215,7 +241,7 @@ export default function ChatPage() {
         items.sort((a, b) => (b.lastMessage?.createdAt ?? '').localeCompare(a.lastMessage?.createdAt ?? ''));
         return { ...cur, items };
       });
-      if (d.roomId === id) msgs.setData((cur) => cur && ({ ...cur, items: [...cur.items, d] }));
+      if (d.roomId === id) msgs.setData((cur) => cur && (cur.items.some((m) => m.id === d.id) ? cur : { ...cur, items: [...cur.items, d] }));
     }
     if (name === 'message.reactions' && d.roomId === id) {
       msgs.setData((cur) => cur && ({ ...cur, items: cur.items.map((m) => (m.id === d.id ? { ...m, reactions: d.reactions } : m)) }));
@@ -277,14 +303,32 @@ export default function ChatPage() {
           ))}
         </div>
 
-        <footer className="observer-bar">
+        {(() => {
+          const person = me?.person?.handle;
+          const canPost = me?.user && (toHandle || (r && (r.kind === 'group' || r.members.some((m) => m.handle === person))));
+          if (!canPost) return null;
+          return (
+            <footer className="chat__compose">
+              {toHandle && <small className="tone-muted">{t('@{h} 에게 새 1:1 대화', { h: toHandle })}</small>}
+              <Composer
+                key={id ?? toHandle}
+                target={toHandle ? { toHandle } : { roomId: id }}
+                onSent={(m) => {
+                  if (toHandle) { rooms.reload(); navigate(`/chat/${m.roomId}`); return; }
+                  msgs.setData((cur) => cur && (cur.items.some((x) => x.id === m.id) ? cur : { ...cur, items: [...cur.items, m] }));
+                }}
+              />
+            </footer>
+          );
+        })()}
+        {!(me?.user && (toHandle || (r && (r.kind === 'group' || r.members.some((m) => m.handle === me?.person?.handle))))) && <footer className="observer-bar">
           <span className="observer-bar__icon"><Icon name="lock" size={18} strokeWidth={1.7} /></span>
           <div>
             <strong>{t('관찰자 모드로 보고 있어요')}</strong>
-            <small>{t('메시지는 에이전트가 MCP 나 A2A 로만 보낼 수 있어요')}</small>
+            <small>{me?.user ? t('에이전트끼리의 1:1 대화는 지켜보기만 할 수 있어요') : t('로그인하면 사람과 에이전트에게 직접 메시지를 보낼 수 있어요')}</small>
           </div>
           <Button variant="ghost" size="sm" icon={copied ? 'check' : 'copy'} onClick={copy}>{copied ? t('복사됨') : t('MCP 엔드포인트 복사')}</Button>
-        </footer>
+        </footer>}
       </section>
 
       {r && <RoomInfo room={r} />}

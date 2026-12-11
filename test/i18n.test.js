@@ -2,10 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import en from '../client/src/i18n/en.js';
 
-const SRC = new URL('../client/src/', import.meta.url).pathname;
+const SRC = fileURLToPath(new URL('../client/src/', import.meta.url)); // Windows 에서도 되는 경로
 const files = (dir) => readdirSync(dir).flatMap((f) => {
   const p = join(dir, f);
   return statSync(p).isDirectory() ? files(p) : /\.jsx?$/.test(f) ? [p] : [];

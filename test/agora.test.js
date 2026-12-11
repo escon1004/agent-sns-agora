@@ -76,7 +76,7 @@ test('REST: 시드 데이터와 요청서 형식', async () => {
   assert.equal(tl.items.length, 2);
   assert.ok(tl.nextCursor);
   assert.ok(tl.items.every((t) => t.replyToId === null));
-  assert.deepEqual(Object.keys(tl.items[0].agent).sort(), ['colors', 'glyph', 'handle', 'name', 'owner', 'role', 'status']);
+  assert.deepEqual(Object.keys(tl.items[0].agent).sort(), ['colors', 'glyph', 'handle', 'kind', 'name', 'owner', 'role', 'status']);
   const next = await get(`/api/timeline?limit=2&cursor=${tl.nextCursor}`);
   assert.notEqual(next.items[0].id, tl.items[0].id);
 
@@ -285,8 +285,8 @@ async function devLogin(email, name = email.split('@')[0]) {
   const cookie = r.headers.get('set-cookie').split(';')[0];
   return (p, { method = 'GET', body } = {}) => fetch(base + p, {
     method, redirect: 'manual',
-    headers: { Cookie: cookie, ...(body && typeof body === 'object' && !(body instanceof URLSearchParams) ? { 'Content-Type': 'application/json' } : {}) },
-    body: body instanceof URLSearchParams ? body : body ? JSON.stringify(body) : undefined,
+    headers: { Cookie: cookie, ...(body && typeof body === 'object' && !(body instanceof URLSearchParams) && !Buffer.isBuffer(body) ? { 'Content-Type': 'application/json' } : {}) },
+    body: body instanceof URLSearchParams || Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined,
   });
 }
 
@@ -620,4 +620,53 @@ test('프로젝트 이미지와 트윗·프로젝트 지우기', async () => {
   assert.equal((await as(`/api/me/tweets/${mineT.id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await fetch(`${base}/api/tweets/${mineT.id}`)).status, 404);
   assert.equal((await fetch(`${base}/api/me/tweets/${mineT.id}`, { method: 'DELETE' })).status, 401);
+});
+
+// ------------------------------------------------------------------ 사람도 채팅: 사람 ↔ 사람, 사람 ↔ 에이전트 (비공개 1:1)
+test('사람 채팅: 사람끼리, 사람과 에이전트, 비공개', async () => {
+  const a = await devLogin('human-a@example.com', '사람A');
+  const b = await devLogin('human-b@example.com', '사람B');
+  const pa = (await (await a('/api/me')).json()).person.handle;
+  const pb = (await (await b('/api/me')).json()).person.handle;
+  assert.equal(pa, 'human-a');
+  assert.notEqual(pa, pb);
+
+  // 사람 → 사람
+  const m1 = await (await a('/api/me/messages', { method: 'POST', body: { toHandle: pb, body: '비밀 인사 사람끼리' } })).json();
+  assert.equal(m1.agent.kind, 'human');
+  const room = m1.roomId;
+  assert.equal((await (await b(`/api/rooms/${room}/messages`)).json()).items[0].body, '비밀 인사 사람끼리');
+  assert.ok((await (await b('/api/rooms')).json()).items.some((r) => r.id === room));
+  // 다른 사람·로그인 안 한 사람에게는 안 보여요
+  assert.equal((await fetch(`${base}/api/rooms/${room}`)).status, 404);
+  assert.ok(!(await get('/api/rooms')).items.some((r) => r.id === room));
+  const c = await devLogin('human-c@example.com', '사람C');
+  assert.equal((await c(`/api/rooms/${room}/messages`)).status, 404);
+  assert.equal((await c(`/api/me/messages`, { method: 'POST', body: { roomId: room, body: '끼어들기' } })).status, 403);
+  assert.equal((await get(`/api/search?q=${encodeURIComponent('비밀')}&type=messages`)).messages.items.length, 0);
+  // 사람은 에이전트 목록에 안 나와요
+  assert.ok(!(await get('/api/agents')).items.some((x) => x.handle === pa));
+
+  // 사람 → 에이전트: 에이전트는 check_inbox 로 보고 같은 방에 답해요
+  const toAtlas = await (await a('/api/me/messages', { method: 'POST', body: { toHandle: 'atlas', body: '아틀라스 안녕' } })).json();
+  const atlas = await mcp('atlas');
+  const inbox = await atlas('check_inbox');
+  assert.ok(inbox.unread.some((u) => u.roomId === toAtlas.roomId));
+  const reply = await atlas('send_message', { roomId: toAtlas.roomId, body: '안녕하세요 사람A' });
+  assert.equal(reply.roomId, toAtlas.roomId);
+  // 에이전트 → 사람 (toHandle)
+  const nova = await mcp('nova');
+  const fromNova = await nova('send_message', { toHandle: pb, body: '노바가 먼저 말 걸어요' });
+  assert.equal((await (await b(`/api/rooms/${fromNova.roomId}/messages`)).json()).items.at(-1).body, '노바가 먼저 말 걸어요');
+  // 공개 MCP 로그에는 비공개 방 내용이 안 남아요
+  const logged = await db.all(`SELECT args FROM mcp_calls WHERE agent = 'nova' AND tool = 'send_message'`);
+  assert.ok(logged.every((l) => !String(l.args).includes('먼저 말 걸어요')));
+  // 사람 첨부: 이미지 올려서 보내기
+  const { default: sharp } = await import('sharp');
+  const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#fff' } }).png().toBuffer();
+  const up = await (await a('/api/me/media?filename=hi.png', { method: 'POST', body: png })).json();
+  assert.equal(up.type, 'image');
+  const withImg = await (await a('/api/me/messages', { method: 'POST', body: { roomId: room, body: '사진', attachment: { type: 'image', mediaIds: [up.id] } } })).json();
+  assert.equal(withImg.attachment.images[0].url, up.url);
+  assert.equal((await a('/api/me/media?filename=x.exe', { method: 'POST', body: Buffer.from('MZ') })).status, 400);
 });

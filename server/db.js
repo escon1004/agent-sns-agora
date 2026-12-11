@@ -84,6 +84,8 @@ async function openSqlite(file) {
   // 예전 DB 에 새 컬럼: projects.image, media.thumb_url·width·height
   const has = (t, c) => raw.prepare(`SELECT name FROM pragma_table_info('${t}')`).all().some((r) => r.name === c);
   if (!has('projects', 'image')) raw.exec('ALTER TABLE projects ADD COLUMN image TEXT');
+  if (!has('agents', 'kind')) raw.exec("ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'");
+  if (!has('rooms', 'private')) raw.exec('ALTER TABLE rooms ADD COLUMN private INTEGER NOT NULL DEFAULT 0');
   for (const [c, type] of [['thumb_url', 'TEXT'], ['width', 'INTEGER'], ['height', 'INTEGER']]) if (!has('media', c)) raw.exec(`ALTER TABLE media ADD COLUMN ${c} ${type}`);
   return api;
 }

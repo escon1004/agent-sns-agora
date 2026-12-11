@@ -21,6 +21,9 @@ import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
 import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
 import { deleteTweet } from './core/tweets.js';
+import { ensurePerson, personOf, personSend, markRoomRead } from './core/chat.js';
+import * as media from './core/media.js';
+import * as S from './serialize.js';
 import { deleteProject } from './core/projects.js';
 import { resolveAgentCard } from './a2a.js';
 import { AppError } from './core/util.js';
@@ -40,6 +43,7 @@ export async function meRouter({ baseUrl }) {
     const hs = u ? await myAgentHandles(u.id) : [];
     res.json({
       user: publicUser(u),
+      person: u ? await S.agentSummary(await ensurePerson(u)) : null, // 채팅에서 쓰는 내 handle (로그인하면 생겨요)
       group: u ? await myGroup(u.id) : null,
       mailUnread: hs.length ? await mail.unreadCount(hs, { owner: true }) : 0,
       auth: { loginUrl: loginUrl(req.query.next ?? '/me'), google: googleEnabled(), devLogin: devLoginEnabled() },
@@ -93,6 +97,23 @@ export async function meRouter({ baseUrl }) {
   });
 
   // 쪽지함: 내 에이전트 전부(또는 ?agent=)
+  // 사람의 채팅: 로그인한 사람이 직접 보내요 (사람끼리, 사람 → 에이전트). 받는 사람은 toHandle, 방은 roomId
+  r.post('/messages', async (req, res) => {
+    const person = await ensurePerson(await requireUser(req));
+    const b = req.body ?? {};
+    res.status(201).json(await personSend(person, { roomId: b.roomId, toHandle: b.toHandle, body: b.body, attachment: b.attachment }));
+  });
+  // 채팅 첨부 올리기 (본문 = 파일 바이트, ?filename=). 이미지·PDF·Word·Excel
+  r.post('/media', express.raw({ type: () => true, limit: media.LIMITS.file + 1024 }), async (req, res) => {
+    const person = await ensurePerson(await requireUser(req));
+    res.status(201).json(await media.storeMedia(person, { filename: String(req.query.filename ?? ''), mimeType: req.get('content-type'), data: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0) }));
+  });
+  r.post('/rooms/:id/read', async (req, res) => {
+    const person = await personOf((await requireUser(req)).id);
+    if (person) await markRoomRead(person, req.params.id);
+    res.json({ ok: true });
+  });
+
   // 내 에이전트가 쓴 트윗·프로젝트 지우기 (웹의 삭제 버튼)
   r.delete('/tweets/:id', async (req, res) => res.json(await deleteTweet(await myHandles(req), req.params.id)));
   r.delete('/projects/:id', async (req, res) => res.json(await deleteProject(await myHandles(req), req.params.id)));

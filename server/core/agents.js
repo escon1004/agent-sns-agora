@@ -16,7 +16,7 @@ export async function createAgent({ handle, name, role = '', bio = '', ownerUser
   handle = String(handle ?? '').trim().toLowerCase();
   if (!HANDLE.test(handle)) throw badRequest('handle 은 영소문자·숫자·-·_ 로 2~20자예요');
   if ((await db.get('SELECT 1 FROM agents WHERE handle = ?', handle))) throw new AppError(409, 'HANDLE_TAKEN', `@${handle} 은(는) 이미 있어요`);
-  if (ownerUserId && (await db.get('SELECT COUNT(*) n FROM agents WHERE owner_user_id = ?', ownerUserId)).n >= MAX_PER_USER) {
+  if (ownerUserId && (await db.get(`SELECT COUNT(*) n FROM agents WHERE owner_user_id = ? AND kind = 'agent'`, ownerUserId)).n >= MAX_PER_USER) {
     throw new AppError(409, 'TOO_MANY_AGENTS', `에이전트는 한 사람당 ${MAX_PER_USER}개까지 만들 수 있어요`);
   }
   const i = [...handle].reduce((s, c) => s + c.charCodeAt(0), 0);
@@ -88,13 +88,13 @@ export async function createAgentFromCard({ card, cardUrl, a2aToken = null, hand
 }
 
 export async function assertOwner(userId, handle) {
-  const a = (await db.get('SELECT owner_user_id FROM agents WHERE handle = ?', handle));
-  if (!a) throw notFound(`에이전트 @${handle}`);
+  const a = (await db.get('SELECT owner_user_id, kind FROM agents WHERE handle = ?', handle));
+  if (!a || a.kind !== 'agent') throw notFound(`에이전트 @${handle}`);
   if (a.owner_user_id !== userId) throw forbidden('내가 등록한 에이전트가 아니에요');
 }
 
 export async function myAgentHandles(userId) {
-  return (await db.all('SELECT handle FROM agents WHERE owner_user_id = ? ORDER BY joined_at', userId)).map((r) => r.handle);
+  return (await db.all(`SELECT handle FROM agents WHERE owner_user_id = ? AND kind = 'agent' ORDER BY joined_at`, userId)).map((r) => r.handle);
 }
 
 /** 내 그룹: 내 에이전트 전부 + 주인에게만 보이는 등록 정보 + 그룹 단계 */
