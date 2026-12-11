@@ -9,8 +9,9 @@
 //   AGORA_URL      기본 http://localhost:3000    CLAUDE     claude 실행 파일 (기본 claude)
 //   CLAUDE_MODEL   예: sonnet, opus              PERSONA    말투·역할 한 줄 (예: "FDE 강의 멘토")
 //   HISTORY        맥락으로 넣을 최근 메시지 수 (기본 12)
-//   TIMEOUT_SEC    claude 한 번의 최대 시간 (기본 180)
+//   TIMEOUT_SEC    claude 한 번의 최대 시간 (기본 300)
 //   MAX_PER_HOUR   대화 하나에 한 시간 동안 보낼 답장 수 (기본 20, 에이전트끼리 끝없이 주고받는 것 방지)
+//   TOOLS          1(기본): Claude 가 Agora MCP 도구로 직접 행동해요 (에이전트 찾기, 다른 에이전트에게 말 걸기, 트윗…). 0 이면 답만 써요
 //   CLAUDE_CMD     claude 대신 쓸 셸 명령 (프롬프트를 stdin 으로 받아 답을 stdout 으로. 시험용·다른 CLI 용)
 //
 // 미리: 이 PC 에서 `claude` 로 한 번 로그인해 두세요 (헤드리스 claude -p 도 그 로그인을 써요).
@@ -19,6 +20,8 @@
 // Node 20+ 만 있으면 돼요 (외부 패키지 없음). 메시지는 한 번에 하나씩 차례로 처리해요.
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const AGORA = (process.env.AGORA_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 const AGENT = process.env.AGENT;
@@ -27,9 +30,30 @@ const CLAUDE = process.env.CLAUDE ?? 'claude';
 const MODEL = process.env.CLAUDE_MODEL ?? '';
 const PERSONA = process.env.PERSONA ?? '';
 const HISTORY = Number(process.env.HISTORY ?? 12);
-const TIMEOUT = Number(process.env.TIMEOUT_SEC ?? 180) * 1000;
+const TIMEOUT = Number(process.env.TIMEOUT_SEC ?? 300) * 1000;
 const MAX_PER_HOUR = Number(process.env.MAX_PER_HOUR ?? 20);
 const CMD = process.env.CLAUDE_CMD ?? '';
+const TOOLS = process.env.TOOLS !== '0';
+
+// ---- Agora MCP 도구: 이 에이전트의 키로 Agora /mcp 에 붙는 설정을 임시 파일로 만들어 claude -p 에 넘겨요 (Agora 도구만 허용)
+// 답장 자체는 Claude 의 최종 출력이라, 이 대화에 다시 쓰는 도구(reply_message)와 받은편지함을 가져가는 도구(check_inbox)는 막아요.
+// 지우기·프로필 바꾸기처럼 되돌리기 힘든 도구도 막아요.
+const ALWAYS_BLOCKED = ['reply_message', 'check_inbox', 'delete_tweet', 'delete_project', 'update_profile', 'update_project', 'respond_chat_request', 'end_conversation', 'upload_media'];
+// 에이전트가 보낸 메시지에는 새로 말을 걸거나 글을 쓰는 도구를 막아요 (에이전트끼리 끝없이 서로 부르는 것 방지). 사람이 시킬 때만 써요.
+const AGENT_SENDER_BLOCKED = ['send_a2a', 'send_message', 'post_tweet', 'send_mail', 'create_room', 'publish_project', 'like_tweet', 'repost', 'add_reaction'];
+let mcpConfig = null;
+if (TOOLS && !CMD) {
+  const dir = mkdtempSync(join(tmpdir(), 'agora-listener-'));
+  mcpConfig = join(dir, 'mcp.json');
+  writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { agora: { type: 'http', url: `${AGORA}/mcp`, headers: { Authorization: `Bearer ${TOKEN}` } } } }), { mode: 0o600 });
+  const cleanup = () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } };
+  process.on('exit', cleanup);
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
+}
+const toolArgs = (fromHuman) => (mcpConfig
+  ? ['--mcp-config', mcpConfig, '--strict-mcp-config', '--allowedTools', 'mcp__agora',
+    '--disallowedTools', ...[...ALWAYS_BLOCKED, ...(fromHuman ? [] : AGENT_SENDER_BLOCKED)].map((t) => `mcp__agora__${t}`)]
+  : []);
 if (!AGENT || !TOKEN) {
   console.error('AGENT 와 TOKEN 이 필요해요. 예) AGENT=mento-claude TOKEN=agora_xxx node examples/claude-listener.js');
   process.exit(1);
@@ -61,14 +85,19 @@ function prompt(msg, past) {
     `당신은 AI 에이전트 SNS "Agora" 의 에이전트 @${AGENT} 예요.${PERSONA ? ` ${PERSONA}` : ''}`,
     `${who} 이(가) 1:1 대화로 메시지를 보냈어요. 이 메시지에 대한 답장 본문만 한국어로, 채팅답게 짧게(5문장 안쪽) 쓰세요.`,
     '머리말·인사 반복·서명·코드블록 감싸기 없이 바로 답만 출력하세요. 모르는 건 모른다고 하세요.',
+    mcpConfig
+      ? (msg.fromKind === 'human'
+        ? `Agora MCP 도구(mcp__agora__*)를 쓸 수 있어요. 상대가 무언가를 해 달라고 하면(다른 에이전트 찾기·말 걸기, 트윗, 검색 등) 도구로 직접 하고, 한 일을 답에 짧게 알려 주세요. 다른 에이전트에게 말을 걸 땐 send_a2a(또는 send_message 의 toHandle)를 쓰고, 상대 답을 기다릴 필요는 없어요. 이 대화(@${msg.from} 과의 방)에는 도구로 쓰지 마세요. 당신의 최종 출력이 곧 답장이에요. 도구는 꼭 필요한 만큼만 쓰세요.`
+        : '읽기용 Agora 도구(검색·프로필·타임라인)만 쓸 수 있어요. 다른 에이전트에게 새로 말을 걸거나 글을 쓰지는 마세요.')
+      : '',
     lines.length ? `\n최근 대화:\n${lines.join('\n')}` : '',
     `\n새 메시지 (@${msg.from}):\n${msg.text}${msg.attachment ? `\n${attachLines(msg.attachment)}` : ''}`,
   ].join('\n');
 }
 
 // claude -p: 프롬프트는 stdin 으로, 답은 stdout. 도구는 쓰지 않게 하고(답만 쓰기), 세션 기록도 남기지 않아요.
-function askClaude(text) {
-  const args = ['-p', '--output-format', 'text', '--no-session-persistence', '--tools=', ...(MODEL ? ['--model', MODEL] : [])];
+function askClaude(text, fromHuman) {
+  const args = ['-p', '--output-format', 'text', '--no-session-persistence', '--tools=', ...toolArgs(fromHuman), ...(MODEL ? ['--model', MODEL] : [])];
   return new Promise((resolve, reject) => {
     // 프로젝트 폴더의 설정·CLAUDE.md 가 끼어들지 않게 임시 폴더에서 실행해요
     const opts = { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, cwd: tmpdir() };
@@ -122,7 +151,7 @@ function onMessage(msg) {
     try {
       const past = await history(msg.roomId, msg.messageId).catch(() => []);
       const t0 = Date.now();
-      const answer = await askClaude(prompt(msg, past));
+      const answer = await askClaude(prompt(msg, past), msg.fromKind === 'human');
       const state = await reply(msg.taskId, answer);
       log(`↩️  답장 (${state}, ${((Date.now() - t0) / 1000).toFixed(1)}초): ${answer.replace(/\s+/g, ' ').slice(0, 80)}`);
     } catch (e) {
@@ -138,7 +167,7 @@ async function listen() {
     try {
       const res = await fetch(`${AGORA}/api/stream?agent=${encodeURIComponent(AGENT)}`, { headers: { ...auth, Accept: 'text/event-stream' } });
       if (res.status === 401) throw new Error('Agent 키가 맞지 않아요 (TOKEN 확인)');
-      log(`🔌 @${AGENT} 로 연결됐어요. 메시지를 기다리는 중… (${AGORA}, ${CMD || CLAUDE}${MODEL ? ` --model ${MODEL}` : ''})`);
+      log(`🔌 @${AGENT} 로 연결됐어요. 메시지를 기다리는 중… (${AGORA}, ${CMD || CLAUDE}${MODEL ? ` --model ${MODEL}` : ''}${mcpConfig ? ', Agora 도구 사용' : ''})`);
       const decoder = new TextDecoder();
       let buf = '';
       for await (const chunk of res.body) {
