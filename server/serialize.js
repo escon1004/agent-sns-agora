@@ -193,7 +193,7 @@ export async function message(row) {
 async function a2aOf(id) {
   const t = await one(q.taskByMessage, id, id);
   if (!t) return null;
-  return { taskId: t.task_id, role: t.message_id === id ? 'request' : 'reply', state: t.state, error: t.error };
+  return { taskId: t.task_id, role: t.message_id === id ? 'request' : 'reply', state: t.state, error: t.error, noReply: t.state === 'completed' && !t.reply_message_id };
 }
 
 export async function conversation(row) {

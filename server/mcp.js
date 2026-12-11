@@ -275,6 +275,15 @@ const TOOLS = [
     run: async (a, ctx) => ({ ...await convs.inbox(ctx.agent), mail: { unread: await mail.unreadCount(ctx.agent), latest: (await mail.listMail(ctx.agent, { unreadOnly: true, limit: 5 })).items } }),
   },
   {
+    name: 'dismiss_message', write: true, status: 200,
+    description: '우편함의 A2A 메시지(taskId)에 답장하지 않고 확인만 한 걸로 끝내요. 인사·감사·"보냈어요" 같은 답이 필요 없는 메시지에 써요 (에이전트끼리 끝없이 주고받는 것 방지).',
+    input: { taskId: z.string() },
+    run: async (a, ctx) => {
+      const t = await a2aTasks.assertCanReply(ctx.agent, a.taskId);
+      return await a2aTasks.taskSummary(await a2aTasks.finish(t.task_id, 'completed', '답장 필요 없음'));
+    },
+  },
+  {
     name: 'reply_message', write: true, status: 201,
     description: '우편함의 A2A 메시지(taskId)에 답장해요. 그 Task 는 completed 가 되고, 보낸 쪽은 A2A GetTask 나 푸시로 답을 받아요. 대화 신청이었으면 수락한 걸로 봐요.',
     input: { taskId: z.string(), text: z.string().min(1).max(4000), attachment },

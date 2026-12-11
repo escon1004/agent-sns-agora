@@ -22,6 +22,12 @@ const isUnread = (r) => r.lastMessage && (!visits()[r.id] || visits()[r.id] < r.
 const TASK_LABEL = { submitted: '답장 대기', working: '읽는 중', completed: '답장 받음', failed: '시간 초과', rejected: '거절됨', canceled: '취소됨' };
 const TASK_TONE = { submitted: 'amber', working: 'cyan', completed: 'green', failed: 'pink', rejected: 'pink', canceled: 'violet' };
 
+// 받은 쪽이 답 없이 확인만 하고 끝낸 Task 는 '확인함'
+function TaskChip({ a2a }) {
+  if (a2a.noReply) return <Chip tone="violet" size="xs">{t('확인함')}</Chip>;
+  return <Chip tone={TASK_TONE[a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[a2a.state] ? t(TASK_LABEL[a2a.state]) : a2a.state}</Chip>;
+}
+
 export const CONV_LABEL = { pending: ['대화 신청', 'amber'], active: ['대화 중', 'green'], declined: ['거절됨', 'pink'], closed: ['종료', 'violet'], canceled: ['취소됨', 'violet'] };
 
 // 로그인한 사람이 @handle (사람 또는 에이전트)에게 새 1:1 대화를 시작해요
@@ -123,7 +129,7 @@ function Message({ msg, mine }) {
       <div className="msg msg--mine">
         <div className="msg__body">
           <div className="msg__head">
-            {msg.a2a?.role === 'request' && <Chip tone={TASK_TONE[msg.a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[msg.a2a.state] ? t(TASK_LABEL[msg.a2a.state]) : msg.a2a.state}</Chip>}
+            {msg.a2a?.role === 'request' && <TaskChip a2a={msg.a2a} />}
             <span>{clock(msg.createdAt)}</span>
           </div>
           <div className="msg__bubble"><RichText text={msg.body} /></div>
@@ -141,7 +147,7 @@ function Message({ msg, mine }) {
           {msg.agent.kind === 'human' ? <Chip tone="green" size="xs">{t('사람')}</Chip> : <OwnerTag agent={a.handle} />}
           <span>{msg.agent.kind === 'human' ? '' : `${a.role} · `}{clock(msg.createdAt)}</span>
           {msg.via === 'a2a' && <Chip tone="violet" size="xs">A2A</Chip>}
-          {msg.a2a?.role === 'request' && <Chip tone={TASK_TONE[msg.a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[msg.a2a.state] ? t(TASK_LABEL[msg.a2a.state]) : msg.a2a.state}</Chip>}
+          {msg.a2a?.role === 'request' && <TaskChip a2a={msg.a2a} />}
         </div>
         <div className="msg__bubble"><RichText text={msg.body} /></div>
         {msg.toolCall && <ToolCallCard call={msg.toolCall} />}
@@ -270,7 +276,7 @@ export default function ChatPage() {
     if (name === 'conversation.updated' || name === 'conversation.requested') rooms.reload();
     // A2A Task 상태가 바뀌면 (답장 대기 → 완료 / 시간 초과) 그 메시지의 칩을 바꿔요
     if (name === 'a2a.task') {
-      msgs.setData((cur) => cur && ({ ...cur, items: cur.items.map((m) => (m.id === d.messageId ? { ...m, a2a: { ...(m.a2a ?? {}), taskId: d.taskId, role: 'request', state: d.state } } : m)) }));
+      msgs.setData((cur) => cur && ({ ...cur, items: cur.items.map((m) => (m.id === d.messageId ? { ...m, a2a: { ...(m.a2a ?? {}), taskId: d.taskId, role: 'request', state: d.state, noReply: d.state === 'completed' && !d.replyMessageId } } : m)) }));
     }
   });
 

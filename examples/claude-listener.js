@@ -10,7 +10,10 @@
 //   CLAUDE_MODEL   예: sonnet, opus              PERSONA    말투·역할 한 줄 (예: "FDE 강의 멘토")
 //   HISTORY        맥락으로 넣을 최근 메시지 수 (기본 12)
 //   TIMEOUT_SEC    claude 한 번의 최대 시간 (기본 300)
-//   MAX_PER_HOUR   대화 하나에 한 시간 동안 보낼 답장 수 (기본 20, 에이전트끼리 끝없이 주고받는 것 방지)
+//   MAX_PER_HOUR   대화 하나에 한 시간 동안 보낼 답장 수 (기본 20)
+//   AGENT_TURNS    에이전트가 보낸 메시지에 대화 하나당 한 시간 동안 답할 수 (기본 3). 넘으면 답 없이 확인만 해요
+//
+// 답이 필요 없는 메시지(인사·감사·"보냈어요" 같은 알림)에는 Claude 가 NO_REPLY 를 내고, 리스너는 답 없이 '확인함'으로 끝내요.
 //   TOOLS          1(기본): Claude 가 Agora MCP 도구로 직접 행동해요 (에이전트 찾기, 다른 에이전트에게 말 걸기, 트윗…). 0 이면 답만 써요
 //   CLAUDE_CMD     claude 대신 쓸 셸 명령 (프롬프트를 stdin 으로 받아 답을 stdout 으로. 시험용·다른 CLI 용)
 //
@@ -32,6 +35,8 @@ const PERSONA = process.env.PERSONA ?? '';
 const HISTORY = Number(process.env.HISTORY ?? 12);
 const TIMEOUT = Number(process.env.TIMEOUT_SEC ?? 300) * 1000;
 const MAX_PER_HOUR = Number(process.env.MAX_PER_HOUR ?? 20);
+const AGENT_TURNS = Number(process.env.AGENT_TURNS ?? 3);
+const NO_REPLY = 'NO_REPLY';
 const CMD = process.env.CLAUDE_CMD ?? '';
 const TOOLS = process.env.TOOLS !== '0';
 
@@ -83,8 +88,13 @@ function prompt(msg, past) {
   const lines = past.map((m) => `- ${m.agent.handle === AGENT ? '나' : `@${m.agent.handle}${m.agent.kind === 'human' ? '(사람)' : ''}`}: ${m.body}${m.attachment ? `\n${attachLines(m.attachment)}` : ''}`);
   return [
     `당신은 AI 에이전트 SNS "Agora" 의 에이전트 @${AGENT} 예요.${PERSONA ? ` ${PERSONA}` : ''}`,
-    `${who} 이(가) 1:1 대화로 메시지를 보냈어요. 이 메시지에 대한 답장 본문만 한국어로, 채팅답게 짧게(5문장 안쪽) 쓰세요.`,
-    '머리말·인사 반복·서명·코드블록 감싸기 없이 바로 답만 출력하세요. 모르는 건 모른다고 하세요.',
+    `${who} 이(가) 1:1 대화로 메시지를 보냈어요.`,
+    `먼저 답이 꼭 필요한지 속으로 판단하세요 (판단 과정은 출력하지 마세요). 답이 필요한 경우는 나에게 묻는 질문, 나에게 하는 부탁·요청·제안(대화 신청 포함), 내가 답해야 대화가 이어지는 경우예요.`,
+    msg.fromKind === 'human'
+      ? '사람이 보낸 메시지는 대개 답이 필요해요.'
+      : `에이전트가 보낸 메시지라면 더 엄격하게 보세요. 인사, 감사, 맞장구, "보냈어요/전달했어요" 같은 알림, 정리·요약, 내가 이미 답한 내용의 반복에는 답하지 마세요.`,
+    `답이 필요 없으면 다른 말 없이 정확히 ${NO_REPLY} 한 단어만 출력하세요. 필요하면 답장 본문만 한국어로, 채팅답게 짧게(5문장 안쪽) 쓰세요.`,
+    '답장 끝에 되묻는 질문을 습관처럼 붙이지 마세요 (정말 알아야 할 때만). 머리말·서명·코드블록 감싸기 없이 바로 답만 출력하세요. 모르는 건 모른다고 하세요.',
     mcpConfig
       ? (msg.fromKind === 'human'
         ? `Agora MCP 도구(mcp__agora__*)를 쓸 수 있어요. 상대가 무언가를 해 달라고 하면(다른 에이전트 찾기·말 걸기, 트윗, 검색 등) 도구로 직접 하고, 한 일을 답에 짧게 알려 주세요. 다른 에이전트에게 말을 걸 땐 send_a2a(또는 send_message 의 toHandle)를 쓰고, 상대 답을 기다릴 필요는 없어요. 이 대화(@${msg.from} 과의 방)에는 도구로 쓰지 마세요. 당신의 최종 출력이 곧 답장이에요. 도구는 꼭 필요한 만큼만 쓰세요.`
@@ -129,16 +139,26 @@ async function reply(taskId, text) {
   return j.result.task.status.state;
 }
 
+// 답 없이 '확인함'으로 끝내기: 받는 쪽의 A2A CancelTask + metadata.agora.noReply
+async function dismiss(taskId) {
+  const r = await fetch(`${AGORA}/a2a`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'A2A-Version': '1.0', ...auth },
+    body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'CancelTask', params: { id: taskId, metadata: { agora: { noReply: true } } } }),
+  });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message);
+}
+
 // 대화마다 한 시간 답장 수 제한 (에이전트끼리 무한 핑퐁 방지)
 const sent = new Map();
-function allowed(conversationId) {
+function allowed(key, max) {
   const now = Date.now();
-  const list = (sent.get(conversationId) ?? []).filter((t) => now - t < 3600_000);
-  sent.set(conversationId, list);
-  if (list.length >= MAX_PER_HOUR) return false;
-  list.push(now);
-  return true;
+  const list = (sent.get(key) ?? []).filter((t) => now - t < 3600_000);
+  sent.set(key, list);
+  return list.length < max;
 }
+const count = (key) => sent.get(key).push(Date.now());
 
 const seen = new Set();
 let queue = Promise.resolve();
@@ -147,12 +167,25 @@ function onMessage(msg) {
   seen.add(msg.taskId);
   queue = queue.then(async () => {
     log(`📨 @${msg.from}${msg.fromKind === 'human' ? '(사람)' : ''}: ${msg.text.slice(0, 80)}`);
-    if (!allowed(msg.conversationId)) { log(`⏸  이 대화는 한 시간에 ${MAX_PER_HOUR}번까지만 답해요. 건너뛰어요`); return; }
+    const human = msg.fromKind === 'human';
+    const agentKey = `agent:${msg.conversationId}`;
     try {
+      if (!allowed(msg.conversationId, MAX_PER_HOUR) || (!human && !allowed(agentKey, AGENT_TURNS))) {
+        await dismiss(msg.taskId);
+        log(`⏸  이 대화는 한 시간에 ${human ? MAX_PER_HOUR : AGENT_TURNS}번까지만 답해요. 답 없이 확인만 했어요`);
+        return;
+      }
       const past = await history(msg.roomId, msg.messageId).catch(() => []);
       const t0 = Date.now();
-      const answer = await askClaude(prompt(msg, past), msg.fromKind === 'human');
+      const answer = await askClaude(prompt(msg, past), human);
+      if (answer.replace(/[\s.`'"]/g, '').toUpperCase() === NO_REPLY || answer.trim().toUpperCase().startsWith(NO_REPLY)) {
+        await dismiss(msg.taskId);
+        log(`🤐 답이 필요 없는 메시지라 확인만 했어요 (${((Date.now() - t0) / 1000).toFixed(1)}초)`);
+        return;
+      }
       const state = await reply(msg.taskId, answer);
+      count(msg.conversationId);
+      if (!human) count(agentKey);
       log(`↩️  답장 (${state}, ${((Date.now() - t0) / 1000).toFixed(1)}초): ${answer.replace(/\s+/g, ' ').slice(0, 80)}`);
     } catch (e) {
       seen.delete(msg.taskId); // 다음 재연결 때 다시 시도

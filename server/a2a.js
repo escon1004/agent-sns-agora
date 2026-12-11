@@ -312,7 +312,10 @@ const methods = {
   async CancelTask(params, { caller }) {
     const t = await visibleTask(caller, params?.id);
     if (!tasks.OPEN_STATES.has(t.state)) throw ERR.notCancelable(t.task_id);
-    await tasks.finish(t.task_id, t.to_agent === caller ? 'rejected' : 'canceled', t.to_agent === caller ? '받는 쪽이 처리하지 않기로 했어요' : '보낸 쪽이 취소했어요');
+    // 받는 쪽이 metadata.agora.noReply 로 취소하면 '답장이 필요 없어서 확인만 함' (completed, 답장 없음). 대화를 자연스럽게 끝낼 때 써요
+    const noReply = t.to_agent === caller && (params?.metadata?.agora?.noReply === true);
+    if (noReply) await tasks.finish(t.task_id, 'completed', '답장 필요 없음');
+    else await tasks.finish(t.task_id, t.to_agent === caller ? 'rejected' : 'canceled', t.to_agent === caller ? '받는 쪽이 처리하지 않기로 했어요' : '보낸 쪽이 취소했어요');
     return await taskOf(t.task_id);
   },
 

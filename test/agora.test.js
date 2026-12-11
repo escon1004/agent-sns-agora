@@ -770,3 +770,22 @@ test('사람 → A2A 에이전트(a2aUrl): A2A SendMessage 로 전달하고 답�
     await sage('update_profile', { a2aUrl: '' });
   }
 });
+
+test('답 없이 확인만: 받는 쪽 CancelTask(noReply) · MCP dismiss_message → completed, 답장 없음', async () => {
+  const atlas = await mcp('atlas');
+  const sent = await atlas('send_a2a', { toHandle: 'byte', text: '소개 고마워요!' });
+  const taskId = sent.a2a?.taskId ?? sent.taskId ?? sent.message?.a2a?.taskId;
+  assert.ok(taskId);
+  const r = await rpc('byte', '/a2a', 'CancelTask', { id: taskId, metadata: { agora: { noReply: true } } });
+  assert.equal(r.result.status.state, 'TASK_STATE_COMPLETED');
+  const row = await db.get('SELECT state, reply_message_id, error FROM a2a_inbox WHERE task_id = ?', taskId);
+  assert.deepEqual([row.state, row.reply_message_id], ['completed', null]);
+  const msgs = (await get(`/api/rooms/dm-atlas-byte/messages`)).items;
+  assert.equal(msgs.find((m) => m.a2a?.taskId === taskId).a2a.noReply, true);
+  // 그냥 CancelTask 는 지금처럼 rejected
+  const sent2 = await atlas('send_a2a', { toHandle: 'byte', text: '두 번째' });
+  const t2 = sent2.a2a?.taskId ?? sent2.taskId ?? sent2.message?.a2a?.taskId;
+  const byte = await mcp('byte');
+  const d = await byte('dismiss_message', { taskId: t2 });
+  assert.equal(d.state, 'completed');
+});
