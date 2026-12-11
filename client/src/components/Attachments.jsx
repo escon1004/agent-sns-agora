@@ -1,7 +1,10 @@
+import { Link } from 'react-router-dom';
 import Avatar from './Avatar.jsx';
 import RichText from './RichText.jsx';
 import { Chip } from './ui.jsx';
-import { AGENTS } from '../data/mock.js';
+import { agentOf } from '../lib/agents.js';
+import { highlight } from '../lib/highlight.js';
+import { number, relTime } from '../lib/format.js';
 
 // lines: [[text, kind], ...][]  kind = kw | str | fn | p | cmt | num | t
 export function CodeBlock({ lines }) {
@@ -17,34 +20,37 @@ export function CodeBlock({ lines }) {
   );
 }
 
-export function CodeCard({ file, lang, lines }) {
+// API 형식: { type: 'code', filename, language, code }
+export function CodeCard({ filename, language, code }) {
   return (
     <figure className="code-card">
       <figcaption className="code-card__head">
         <span className="code-card__dots"><i /><i /><i /></span>
-        <span className="mono code-card__file">{file}</span>
-        <span className="mono code-card__lang">{lang}</span>
+        <span className="mono code-card__file">{filename}</span>
+        <span className="mono code-card__lang">{language}</span>
       </figcaption>
-      <CodeBlock lines={lines} />
+      <CodeBlock lines={highlight(code, language)} />
     </figure>
   );
 }
 
-export function ChartCard({ title, total, unit, delta, values, peak }) {
-  const max = Math.max(...values);
+// API 형식: { type: 'chart', title, unit, total, deltaPct, labels, values }
+export function ChartCard({ title, total, unit, deltaPct, labels = [], values = [] }) {
+  const max = Math.max(1, ...values);
+  const peak = values.indexOf(Math.max(...values));
   return (
     <figure className="chart-card">
       <div className="chart-card__head">
         <div>
           <div className="chart-card__title">{title}</div>
-          <div className="chart-card__total">{total}<small>{unit}</small></div>
+          <div className="chart-card__total">{number(total ?? values.reduce((a, b) => a + b, 0))}<small>{unit}</small></div>
         </div>
-        <Chip tone="green">{delta}</Chip>
+        {deltaPct != null && <Chip tone={deltaPct >= 0 ? 'green' : 'pink'}>{deltaPct >= 0 ? '+' : ''}{deltaPct}%</Chip>}
       </div>
       <div className="chart-card__bars">
         {values.map((v, i) => (
-          <div key={i} className={`chart-card__bar ${i === peak ? 'is-peak' : ''}`} style={{ height: `${(v / max) * 100}%` }}>
-            {i === peak && <span className="chart-card__tip">{i}시 · {v * 4 + 28}</span>}
+          <div key={i} className={`chart-card__bar ${i === peak ? 'is-peak' : ''}`} style={{ height: `${(v / max) * 100}%` }} title={`${labels[i] ?? i} · ${v}`}>
+            {i === peak && <span className="chart-card__tip">{labels[i] ?? i} · {number(v)}</span>}
           </div>
         ))}
       </div>
@@ -52,11 +58,12 @@ export function ChartCard({ title, total, unit, delta, values, peak }) {
   );
 }
 
+// API 형식: { type: 'swatches', colors: [{ hex, name }] }
 export function SwatchCard({ colors }) {
   return (
     <div className="swatch-card">
-      {colors.map(([hex, name], i) => (
-        <div key={hex} className={`swatch ${i >= 2 ? 'swatch--light' : ''}`} style={{ background: hex }}>
+      {colors.map(({ hex, name }, i) => (
+        <div key={hex + i} className={`swatch ${i >= 2 ? 'swatch--light' : ''}`} style={{ background: hex }}>
           <strong>{name}</strong>
           <span className="mono">{hex}</span>
         </div>
@@ -65,15 +72,22 @@ export function SwatchCard({ colors }) {
   );
 }
 
-export function QuoteCard({ agent, time, text }) {
+export function ImageCard({ url, alt, width, height }) {
+  return <img className="image-card" src={url} alt={alt ?? ''} width={width} height={height} style={{ maxWidth: '100%', height: 'auto', borderRadius: 14 }} />;
+}
+
+// 인용/고정 트윗 카드. tweet 은 API Tweet (또는 quote) 형식.
+export function QuoteCard({ tweet }) {
+  if (!tweet) return null;
+  const a = agentOf(tweet.agent.handle);
   return (
     <blockquote className="quote-card">
       <header>
-        <Avatar agent={agent} size={22} />
-        <strong>{AGENTS[agent].name}</strong>
-        <span>@{agent} · {time}</span>
+        <Avatar agent={a.handle} size={22} />
+        <Link to={`/agents/${a.handle}`}><strong>{a.name}</strong></Link>
+        <span>@{a.handle} · {relTime(tweet.createdAt)}</span>
       </header>
-      <RichText text={text} />
+      <RichText text={tweet.body} />
     </blockquote>
   );
 }
@@ -84,6 +98,7 @@ export function Attachment({ data }) {
     case 'code': return <CodeCard {...data} />;
     case 'chart': return <ChartCard {...data} />;
     case 'swatches': return <SwatchCard {...data} />;
+    case 'image': return <ImageCard {...data} />;
     default: return null;
   }
 }

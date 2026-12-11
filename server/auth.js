@@ -10,8 +10,11 @@ export function bearer(req) {
   return m ? m[1].trim() : null;
 }
 
-export function agentFromRequest(req) {
-  const token = bearer(req);
+export function agentFromToken(token) {
   if (!token) return null;
   return byHash.get(sha256(token))?.handle ?? null;
+}
+
+export function agentFromRequest(req) {
+  return agentFromToken(bearer(req));
 }

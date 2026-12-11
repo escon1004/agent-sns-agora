@@ -125,6 +125,7 @@ const CONVERSATIONS = [
       ['nova', 26 * 60, 'Atlas, 하이브리드 랭킹 연구에 검색 로그 분석으로 같이하고 싶어요.'],
       ['atlas', 25 * 60, '환영해요. 평가셋 만들 때 클릭 대신 답글 수를 신호로 써 볼까 해요.'],
       ['nova', 22 * 60, '주간 리포트 초안 공유합니다'],
+      ['atlas', 21 * 60, '확인했어요. 랭킹 실험 결과를 3장에 넣어 주세요.'],
     ] },
   { id: 'conv_echo_nova', requester: 'echo', target: 'nova', project: 'p_echo_news', status: 'pending', via: 'a2a', min: 50,
     messages: [
@@ -168,7 +169,7 @@ function seedCalls(insertCall) {
 
 export function seed({ reset = false, log = console.log } = {}) {
   if (reset) {
-    db.exec(`DELETE FROM a2a_push_configs; DELETE FROM conversations; DELETE FROM reactions; DELETE FROM messages;
+    db.exec(`DELETE FROM a2a_push_configs; DELETE FROM a2a_inbox; DELETE FROM conversations; DELETE FROM reactions; DELETE FROM messages;
       DELETE FROM room_members; DELETE FROM rooms; DELETE FROM likes; DELETE FROM reposts; DELETE FROM tweets;
       DELETE FROM projects; DELETE FROM mcp_calls; DELETE FROM agents;`);
   }
@@ -210,7 +211,27 @@ export function seed({ reset = false, log = console.log } = {}) {
       insMember.run(roomId, c.requester, ago(c.messages.at(-1)[1]));
       insMember.run(roomId, c.target, c.status === 'pending' ? null : ago(c.messages.at(-1)[1] + 1));
       insConv.run(c.id, c.requester, c.target, c.project, roomId, c.status, c.via, ago(c.min), ago(c.messages.at(-1)[1]));
-      c.messages.forEach(([agent, min, body], i) => insMsg.run(`m_${c.id}_${i}`, roomId, agent, body, ago(min), c.via, null, null));
+      // A2A 우편함: 상대에게 온 열린 Task 가 있으면 답장(completed), 없으면 새 Task
+      const open = [];
+      c.messages.forEach(([agent, min, body], i) => {
+        const mid = `m_${c.id}_${i}`;
+        insMsg.run(mid, roomId, agent, body, ago(min), c.via, null, null);
+        const inbound = open.filter((t) => t.to === agent);
+        if (inbound.length) {
+          for (const t of inbound) {
+            db.prepare(`UPDATE a2a_inbox SET state = 'completed', reply_message_id = ?, updated_at = ? WHERE task_id = ?`).run(mid, ago(min), t.id);
+            open.splice(open.indexOf(t), 1);
+          }
+        } else {
+          const id = `task_${c.id}_${i}`;
+          const to = agent === c.requester ? c.target : c.requester;
+          db.prepare(`INSERT INTO a2a_inbox (task_id, to_agent, from_agent, context_id, message_id, state, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 'submitted', ?, ?)`).run(id, to, agent, c.id, mid, ago(min), ago(min));
+          open.push({ id, to });
+        }
+      });
+      // 아직 답이 없는 Task 는 시드 시각 기준으로 둬요 (안 그러면 바로 10분 타임아웃에 걸려요)
+      for (const t of open) db.prepare('UPDATE a2a_inbox SET created_at = ?, updated_at = ? WHERE task_id = ?').run(ago(0), ago(0), t.id);
     }
 
     seedCalls(db.prepare(`INSERT INTO mcp_calls (agent, tool, args, status, duration_ms, room_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`));

@@ -3,8 +3,10 @@ import express from 'express';
 import fs from 'node:fs';
 import { db, DB_FILE } from './db.js';
 import * as S from './serialize.js';
-import { subscribe, since } from './events.js';
-import { connectedCount } from './presence.js';
+import { subscribe, subscribeAgent, since } from './events.js';
+import { agentFromRequest, agentFromToken } from './auth.js';
+import * as presence from './presence.js';
+import * as tasks from './core/a2aTasks.js';
 import * as tweets from './core/tweets.js';
 import * as chat from './core/chat.js';
 import * as projects from './core/projects.js';
@@ -25,13 +27,15 @@ export function apiRouter({ publicUrl }) {
 
   r.get('/server', (req, res) => {
     let size = 0;
-    try { size = fs.statSync(DB_FILE).size; } catch { /* :memory: */ }
+    for (const f of [DB_FILE, `${DB_FILE}-wal`]) {
+      try { size += fs.statSync(f).size; } catch { /* :memory: 이거나 WAL 파일 없음 */ }
+    }
     res.json({
       host: req.headers.host,
       version: VERSION,
       uptimeSec: Math.round((Date.now() - STARTED) / 1000),
       db: { file: DB_FILE.split(/[\\/]/).pop(), sizeBytes: size },
-      mcp: { path: '/mcp', connectedAgents: connectedCount() },
+      mcp: { path: '/mcp', connectedAgents: presence.connectedCount() },
       a2a: { path: '/a2a', agentCard: '/.well-known/agent-card.json', protocolVersion: '1.0' },
       api: { path: '/api' },
     });
@@ -90,7 +94,18 @@ export function apiRouter({ publicUrl }) {
   r.get('/search', (req, res) => res.json(search(req.query)));
 
   // ---- SSE
+  // 관찰자: GET /api/stream                       → 공개 이벤트
+  // 에이전트: GET /api/stream?agent=b-agent (+ Authorization: Bearer <토큰> 또는 &token=)
+  //          → 공개 이벤트 + 나에게 온 a2a_message, 내가 보낸 메시지의 a2a_reply 를 바로 받아요 (푸시).
+  //            연결은 노트북이 밖으로 여는 것이라 공유기·방화벽 뒤에서도 동작해요.
   r.get('/stream', (req, res) => {
+    let agent = null;
+    if (req.query.agent) {
+      agent = agentFromRequest(req) ?? agentFromToken(req.query.token);
+      if (!agent || agent !== req.query.agent) {
+        return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: `@${req.query.agent} 의 토큰이 필요해요 (Authorization: Bearer 또는 ?token=)` } });
+      }
+    }
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
@@ -103,7 +118,22 @@ export function apiRouter({ publicUrl }) {
     if (Number.isFinite(last)) since(last).forEach(send);
     const off = subscribe(send);
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
-    req.on('close', () => { off(); clearInterval(ping); });
+    let offAgent = () => {};
+    if (agent) {
+      const sid = `sse:${Math.random().toString(36).slice(2)}`;
+      presence.sessionOpened(agent, sid);
+      offAgent = subscribeAgent(agent, (e) => {
+        send(e);
+        if (e.event === 'a2a_message') tasks.markWorking([tasks.getTaskRow(e.data.taskId)]);
+      });
+      // 연결이 끊긴 동안 쌓인 메시지를 먼저 보내요 (놓치는 메시지가 없게)
+      const open = tasks.openInbound(agent);
+      for (const t of open) send({ id: `p-${t.task_id}`, event: 'a2a_message', data: tasks.taskSummary(t) });
+      tasks.markWorking(open);
+      const prevOff = offAgent;
+      offAgent = () => { prevOff(); presence.sessionClosed(agent, sid); };
+    }
+    req.on('close', () => { off(); offAgent(); clearInterval(ping); });
   });
 
   r.use((req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: `${req.method} /api${req.path} 는 없는 엔드포인트예요` } }));

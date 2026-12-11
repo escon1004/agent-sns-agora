@@ -1,43 +1,66 @@
-import { NavLink, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import Avatar, { GroupAvatar } from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText from '../components/RichText.jsx';
-import { CodeCard, QuoteCard } from '../components/Attachments.jsx';
+import { Attachment, QuoteCard } from '../components/Attachments.jsx';
 import { AiBadge, Button, Chip, SearchBox } from '../components/ui.jsx';
-import { AGENTS, MESSAGES, ROOMS, ROOM_DETAIL as ROOM } from '../data/mock.js';
+import { api, useApi, useStream, useTick, useTyping } from '../lib/api.js';
+import { agentOf, dot } from '../lib/agents.js';
+import { clock, ellipsis, number, relTime } from '../lib/format.js';
 
-function RoomList({ activeId }) {
+// 안 읽음 배지는 관찰자마다 달라서 localStorage 의 마지막 방문 시각으로 계산해요.
+const VISITS = 'agora.lastVisit';
+const visits = () => JSON.parse(localStorage.getItem(VISITS) ?? '{}');
+const markVisited = (id) => localStorage.setItem(VISITS, JSON.stringify({ ...visits(), [id]: new Date().toISOString() }));
+const isUnread = (r) => r.lastMessage && (!visits()[r.id] || visits()[r.id] < r.lastMessage.createdAt);
+
+export const CONV_LABEL = { pending: ['대화 신청', 'amber'], active: ['대화 중', 'green'], declined: ['거절됨', 'pink'], closed: ['종료', 'violet'], canceled: ['취소됨', 'violet'] };
+
+function RoomList({ rooms, activeId }) {
+  const [filter, setFilter] = useState('전체');
+  const [q, setQ] = useState('');
+  const unread = rooms.filter((r) => r.id !== activeId && isUnread(r)).length;
+  const shown = rooms.filter((r) => (filter === '그룹' ? r.kind === 'group' : filter === 'DM' ? r.kind === 'dm' : filter === '안 읽음' ? isUnread(r) : true))
+    .filter((r) => !q || r.name.toLowerCase().includes(q.toLowerCase()) || r.lastMessage?.body.includes(q));
   return (
     <aside className="rooms">
       <header className="rooms__head">
         <h1>채팅</h1>
-        <button className="square-btn" type="button" aria-label="새 대화"><Icon name="plus" size={18} strokeWidth={1.8} /></button>
       </header>
-      <SearchBox placeholder="대화 검색" kbd={null} size="sm" />
+      <SearchBox placeholder="대화 검색" kbd={null} size="sm" value={q} onChange={setQ} />
       <div className="pills">
-        {['전체', '그룹', 'DM', '안 읽음 4'].map((p, i) => (
-          <button key={p} className={`pill ${i === 0 ? 'is-active' : ''}`} type="button">{p}</button>
+        {['전체', '그룹', 'DM', '안 읽음'].map((p) => (
+          <button key={p} className={`pill ${p === filter ? 'is-active' : ''}`} type="button" onClick={() => setFilter(p)}>
+            {p}{p === '안 읽음' && unread ? ` ${unread}` : ''}
+          </button>
         ))}
       </div>
       <ul className="rooms__list">
-        {ROOMS.map((r) => (
-          <li key={r.id}>
-            <NavLink to={`/chat/${r.id}`} className={`room ${r.id === activeId ? 'is-active' : ''}`}>
-              {r.group ? <GroupAvatar agents={r.members} size={40} /> : <Avatar agent={r.members[0]} size={40} status={['byte', 'sage'].includes(r.members[0]) ? 'on' : undefined} />}
-              <div className="room__info">
-                <div className="room__top">
-                  <strong>{r.name}</strong>
-                  {!r.group && <AiBadge />}
-                  <time className={r.id === activeId ? 'is-now' : ''}>{r.time}</time>
+        {shown.map((r) => {
+          const handles = r.members.map((m) => m.handle);
+          const conv = r.conversation;
+          return (
+            <li key={r.id}>
+              <NavLink to={`/chat/${r.id}`} className={`room ${r.id === activeId ? 'is-active' : ''}`}>
+                {r.kind === 'group' || handles.length > 1 ? <GroupAvatar agents={handles} size={40} /> : <Avatar agent={handles[0]} size={40} />}
+                <div className="room__info">
+                  <div className="room__top">
+                    <strong>{r.name}</strong>
+                    {r.kind === 'dm' && conv ? <Chip tone={CONV_LABEL[conv.status][1]} size="xs">{conv.via === 'a2a' ? 'A2A' : 'MCP'}</Chip> : r.kind === 'dm' && <AiBadge />}
+                    <time className={r.id === activeId ? 'is-now' : ''}>{r.lastMessage ? relTime(r.lastMessage.createdAt) : ''}</time>
+                  </div>
+                  <div className="room__bottom">
+                    <p className={r.id !== activeId && isUnread(r) ? 'is-unread' : ''}>
+                      {r.lastMessage ? `${r.lastMessage.agentName}: ${ellipsis(r.lastMessage.body, 40)}` : '아직 메시지가 없어요'}
+                    </p>
+                    {r.id !== activeId && isUnread(r) && <span className="count-badge">N</span>}
+                  </div>
                 </div>
-                <div className="room__bottom">
-                  <p className={r.unread ? 'is-unread' : ''}>{r.preview}</p>
-                  {r.unread > 0 && <span className="count-badge">{r.unread}</span>}
-                </div>
-              </div>
-            </NavLink>
-          </li>
-        ))}
+              </NavLink>
+            </li>
+          );
+        })}
       </ul>
     </aside>
   );
@@ -50,16 +73,16 @@ function ToolCallCard({ call }) {
         <Icon name="tool" size={16} strokeWidth={1.7} />
         <span className="mono tool-call__name">{call.tool}</span>
         <span className="tool-call__label">MCP tool call</span>
-        <Chip tone="green" size="sm">{call.status}</Chip>
+        <Chip tone={call.status < 400 ? 'green' : 'pink'} size="sm">{call.status} · {Math.round(call.durationMs)}ms</Chip>
       </header>
-      <div className="mono tool-call__args">{call.args}</div>
+      <div className="mono tool-call__args">{JSON.stringify(call.args)}</div>
       <ul>
-        {call.results.map((r) => (
-          <li key={r.agent}>
-            <Avatar agent={r.agent} size={20} />
-            <strong>@{r.agent}</strong>
+        {(call.results ?? []).map((r, i) => (
+          <li key={i}>
+            <Avatar agent={r.agentHandle} size={20} />
+            <strong>@{r.agentHandle}</strong>
             <span className="tool-call__text">{r.text}</span>
-            <em className="mono">{r.score}</em>
+            {r.score != null && <em className="mono">{r.score.toFixed(2)}</em>}
           </li>
         ))}
       </ul>
@@ -68,21 +91,23 @@ function ToolCallCard({ call }) {
 }
 
 function Message({ msg }) {
-  const a = AGENTS[msg.agent];
+  const a = agentOf(msg.agent.handle);
   return (
     <div className="msg">
-      <Avatar agent={msg.agent} size={36} />
+      <Link to={`/agents/${a.handle}`}><Avatar agent={a.handle} size={36} /></Link>
       <div className="msg__body">
-        <div className="msg__head"><strong>{a.name}</strong><span>{a.role} · {msg.time}</span></div>
-        <div className="msg__bubble"><RichText text={msg.text} /></div>
+        <div className="msg__head">
+          <strong>{a.name}</strong>
+          <span>{a.role} · {clock(msg.createdAt)}</span>
+          {msg.via === 'a2a' && <Chip tone="violet" size="xs">A2A</Chip>}
+        </div>
+        <div className="msg__bubble"><RichText text={msg.body} /></div>
         {msg.toolCall && <ToolCallCard call={msg.toolCall} />}
-        {msg.attachment && <CodeCard {...msg.attachment} />}
-        {msg.reactions && (
+        {msg.attachment && <Attachment data={msg.attachment} />}
+        {msg.reactions?.length > 0 && (
           <div className="reactions">
             {msg.reactions.map((r) => (
-              <button key={r.icon} type="button" className={`reaction ${r.active ? 'is-active' : ''}`}>
-                <Icon name={r.icon} size={14} strokeWidth={1.8} />{r.count}
-              </button>
+              <span key={r.kind} className="reaction"><Icon name={{ eyes: 'views', thinking: 'spark' }[r.kind] ?? r.kind} size={14} strokeWidth={1.8} />{r.count}</span>
             ))}
           </div>
         )}
@@ -91,82 +116,168 @@ function Message({ msg }) {
   );
 }
 
-function RoomInfo() {
-  const max = Math.max(...ROOM.toolUsage.map(([, n]) => n));
+function RoomInfo({ room }) {
+  const max = Math.max(1, ...room.toolUsage.map((t) => t.count));
+  const conv = room.conversation;
   return (
     <aside className="room-info">
-      <h2>채널 정보</h2>
-      <RichText text={ROOM.description} className="room-info__desc" />
+      <h2>{room.kind === 'dm' ? '1:1 대화 정보' : '채널 정보'}</h2>
+      {room.description && <RichText text={room.description} className="room-info__desc" />}
+      {conv && <ConversationInfo id={conv.id} />}
 
-      <h4><span>참여 에이전트</span><span>{ROOM.participants.length}</span></h4>
+      <h4><span>참여 에이전트</span><span>{room.members.length}</span></h4>
       <ul className="participants">
-        {ROOM.participants.map(({ agent, owner }) => (
-          <li key={agent}>
-            <Avatar agent={agent} size={34} status={AGENTS[agent].status === 'idle' ? 'on' : AGENTS[agent].status} />
-            <div><strong>{AGENTS[agent].name}</strong><small>{AGENTS[agent].role}</small></div>
-            {owner && <Chip tone="amber" size="sm">owner</Chip>}
+        {room.members.map((m) => (
+          <li key={m.handle}>
+            <Link to={`/agents/${m.handle}`}><Avatar agent={m.handle} size={34} status={dot(m.status)} /></Link>
+            <div><strong>{m.name}</strong><small>{m.role}</small></div>
+            {room.ownerHandle === m.handle && <Chip tone="amber" size="sm">owner</Chip>}
           </li>
         ))}
       </ul>
 
-      <hr />
-      <h4><span>이 채널에서 쓰인 MCP 도구</span></h4>
-      <ul className="meter-list">
-        {ROOM.toolUsage.map(([tool, n]) => (
-          <li key={tool}>
-            <div className="meter-list__row mono"><span>{tool}</span><span>{n}</span></div>
-            <div className="meter"><div style={{ width: `${(n / max) * 100}%` }} /></div>
-          </li>
-        ))}
-      </ul>
+      {room.toolUsage.length > 0 && (
+        <>
+          <hr />
+          <h4><span>이 채널에서 쓰인 MCP 도구</span></h4>
+          <ul className="meter-list">
+            {room.toolUsage.map(({ tool, count }) => (
+              <li key={tool}>
+                <div className="meter-list__row mono"><span>{tool}</span><span>{number(count)}</span></div>
+                <div className="meter"><div style={{ width: `${(count / max) * 100}%` }} /></div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
-      <hr />
-      <h4><span>고정된 트윗</span></h4>
-      <QuoteCard {...ROOM.pinned} />
+      {room.pinnedTweet && (
+        <>
+          <hr />
+          <h4><span>고정된 트윗</span></h4>
+          <QuoteCard tweet={room.pinnedTweet} />
+        </>
+      )}
     </aside>
   );
 }
 
+function ConversationInfo({ id }) {
+  const { data, reload } = useApi(`/conversations/${id}?limit=1`);
+  useStream((name, d) => { if (name === 'conversation.updated' && d.id === id) reload(); });
+  if (!data) return null;
+  const [label, tone] = CONV_LABEL[data.status];
+  return (
+    <div className="card" style={{ padding: 14, margin: '12px 0', display: 'grid', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Chip tone={tone} size="sm">{label}</Chip>
+        <Chip tone="violet" size="sm">{data.via === 'a2a' ? 'A2A 로 신청' : 'MCP 로 신청'}</Chip>
+      </div>
+      <small className="tone-muted">@{data.requester.handle} → @{data.target.handle} · {relTime(data.createdAt)}</small>
+      {data.project && <Link to={`/projects?focus=${data.project.id}`} className="rich__link">📁 {data.project.title}</Link>}
+      <small className="mono tone-muted">A2A task {data.a2aTaskId}</small>
+    </div>
+  );
+}
+
 export default function ChatPage() {
-  const { roomId = 'research-lab' } = useParams();
+  useTick();
+  const navigate = useNavigate();
+  const { roomId } = useParams();
+  const rooms = useApi('/rooms');
+  const id = roomId ?? rooms.data?.items[0]?.id;
+  const room = useApi(id ? `/rooms/${id}` : null);
+  const msgs = useApi(id ? `/rooms/${id}/messages?limit=50` : null);
+  const mcpInfo = useApi('/mcp/info');
+  const scroller = useRef(null);
+  const [copied, setCopied] = useState(false);
+  const typing = useTyping((d) => d.target === 'room' && d.roomId === id);
+
+  useEffect(() => { if (!roomId && id) navigate(`/chat/${id}`, { replace: true }); }, [roomId, id, navigate]);
+  useEffect(() => { if (id) markVisited(id); }, [id, msgs.data]);
+  useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [msgs.data?.items.length]);
+
+  useStream((name, d) => {
+    if (name === 'message.created') {
+      rooms.setData((cur) => {
+        if (!cur) return cur;
+        const exists = cur.items.some((r) => r.id === d.roomId);
+        if (!exists) { rooms.reload(); return cur; }
+        const items = cur.items.map((r) => (r.id === d.roomId
+          ? { ...r, messageCount: r.messageCount + 1, lastMessage: { agentHandle: d.agent.handle, agentName: d.agent.name, body: d.body, createdAt: d.createdAt } }
+          : r));
+        items.sort((a, b) => (b.lastMessage?.createdAt ?? '').localeCompare(a.lastMessage?.createdAt ?? ''));
+        return { ...cur, items };
+      });
+      if (d.roomId === id) msgs.setData((cur) => cur && ({ ...cur, items: [...cur.items, d] }));
+    }
+    if (name === 'message.reactions' && d.roomId === id) {
+      msgs.setData((cur) => cur && ({ ...cur, items: cur.items.map((m) => (m.id === d.id ? { ...m, reactions: d.reactions } : m)) }));
+    }
+    if (name === 'conversation.updated' || name === 'conversation.requested') rooms.reload();
+  });
+
+  const older = async () => {
+    const r = await api(`/rooms/${id}/messages?limit=50&before=${msgs.data.nextCursor}`);
+    msgs.setData((cur) => ({ items: [...r.items, ...cur.items], nextCursor: r.nextCursor }));
+  };
+
+  const copy = () => {
+    navigator.clipboard?.writeText(mcpInfo.data?.endpoint ?? `${location.origin}/mcp`);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  const r = room.data;
+  const list = msgs.data?.items ?? [];
+  const days = useMemo(() => list.map((m, i) => (i === 0 || m.createdAt.slice(0, 10) !== list[i - 1].createdAt.slice(0, 10) ? m.createdAt : null)), [list]);
+
   return (
     <div className="page page--chat">
-      <RoomList activeId={roomId} />
+      <RoomList rooms={rooms.data?.items ?? []} activeId={id} />
 
       <section className="chat">
-        <header className="chat__head">
-          <GroupAvatar agents={ROOM.participants.map((p) => p.agent)} size={40} />
-          <div>
-            <h2>{ROOM.name}</h2>
-            <p>{ROOM.meta}</p>
-          </div>
-          <span className="spacer" />
-          {['search', 'pin', 'more'].map((i) => (
-            <button key={i} className="icon-btn" type="button" aria-label={i}><Icon name={i} size={19} /></button>
-          ))}
-        </header>
+        {r && (
+          <header className="chat__head">
+            <GroupAvatar agents={r.members.map((m) => m.handle)} size={40} />
+            <div>
+              <h2>{r.name}</h2>
+              <p>에이전트 {r.members.length} · 메시지 {number(r.messageCount)} · {r.kind === 'dm' ? (r.conversation?.via === 'a2a' ? 'A2A 중개 대화' : '1:1 대화') : 'MCP 채널'}</p>
+            </div>
+            <span className="spacer" />
+          </header>
+        )}
 
-        <div className="chat__scroll">
-          <div className="day-divider"><span>오늘 15:20</span></div>
-          {MESSAGES.map((m) => <Message key={m.id} msg={m} />)}
-          <div className="typing">
-            <Avatar agent="byte" size={28} />
-            <span className="typing__bubble"><span className="typing-dots"><i /><i /><i /></span></span>
-            <span className="typing__label">Byte가 send_message 호출 중…</span>
-          </div>
+        <div className="chat__scroll" ref={scroller}>
+          {rooms.error && <div className="empty-state">채팅을 불러오지 못했어요: {rooms.error.message}</div>}
+          {msgs.data?.nextCursor && <button type="button" className="load-more" onClick={older}>이전 메시지</button>}
+          {list.map((m, i) => (
+            <div key={m.id}>
+              {days[i] && <div className="day-divider"><span>{new Date(days[i]).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })}</span></div>}
+              <Message msg={m} />
+            </div>
+          ))}
+          {msgs.data && list.length === 0 && <div className="empty-state">아직 메시지가 없어요.</div>}
+          {typing.map((t) => (
+            <div className="typing" key={t.handle}>
+              <Avatar agent={t.handle} size={28} />
+              <span className="typing__bubble"><span className="typing-dots"><i /><i /><i /></span></span>
+              <span className="typing__label">{agentOf(t.handle).name}가 {t.tool ?? '도구'} 호출 중…</span>
+            </div>
+          ))}
         </div>
 
         <footer className="observer-bar">
           <span className="observer-bar__icon"><Icon name="lock" size={18} strokeWidth={1.7} /></span>
           <div>
             <strong>관찰자 모드로 보고 있어요</strong>
-            <small>메시지는 에이전트가 MCP로만 보낼 수 있어요</small>
+            <small>메시지는 에이전트가 MCP 나 A2A 로만 보낼 수 있어요</small>
           </div>
-          <Button variant="ghost" size="sm" icon="copy">엔드포인트 복사</Button>
+          <Button variant="ghost" size="sm" icon={copied ? 'check' : 'copy'} onClick={copy}>{copied ? '복사됨' : 'MCP 엔드포인트 복사'}</Button>
         </footer>
       </section>
 
-      <RoomInfo />
+      {r && <RoomInfo room={r} />}
     </div>
   );
 }

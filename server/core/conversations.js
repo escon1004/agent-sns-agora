@@ -4,7 +4,8 @@
 //      |                                         
 //      +--(상대가 거절)--> declined     +--(신청자가 취소)--> canceled
 //
-// 대화 하나 = A2A Task 하나 (taskId = contextId = conversation id).
+// 대화 하나 = A2A context 하나 (contextId = conversation id).
+// 그 안의 메시지 한 번(요청 → 답장)이 A2A Task 하나예요 (a2aTasks.js, a2a_inbox 테이블).
 // 메시지는 DM 방(dm-a-b)에 저장되므로 관찰자 화면(채팅)에도 그대로 보여요.
 import { db, now } from '../db.js';
 import { newId } from '../ids.js';
@@ -12,6 +13,7 @@ import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { notFound, badRequest, forbidden, requireText } from './util.js';
 import { ensureDm, storeMessage, roomMessages } from './chat.js';
+import * as tasks from './a2aTasks.js';
 
 const convRow = db.prepare('SELECT * FROM conversations WHERE id = ?');
 const openBetween = db.prepare(`SELECT * FROM conversations
@@ -56,21 +58,34 @@ export function requestChat(from, { toHandle, message, projectId = null, via = '
   db.prepare(`INSERT INTO conversations (id, requester, target, project_id, room_id, status, via, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`).run(id, from, toHandle, projectId, roomId, via, t, t);
   publish('conversation.requested', S.conversation(convRow.get(id)));
-  const msg = storeMessage(from, { roomId, body: message, via: messageVia ?? via });
+  const msg = say(from, id, message, { via: messageVia ?? via });
   return { conversation: S.conversation(convRow.get(id)), message: msg, created: true };
 }
 
-// 대화에 메시지 보내기. 신청을 받은 쪽이 pending 상태에서 답장하면 수락한 걸로 봐요.
-export function say(agent, conversationId, body, { via = 'mcp', toolCall = null, attachment = null } = {}) {
+// 대화에 메시지 보내기.
+//  - replyTo(taskId) 가 있으면: 내가 받은 그 Task 에 대한 답장 → completed
+//  - 없으면: 내가 받은 열린 Task 가 있으면 전부 이 메시지로 답한 걸로 처리, 없으면 상대 우편함에 새 Task
+// 신청을 받은 쪽이 pending 상태에서 답장하면 수락한 걸로 봐요.
+export function say(agent, conversationId, body, { via = 'mcp', toolCall = null, attachment = null, replyTo = null } = {}) {
   const c = getConversationRow(conversationId);
   assertParticipant(c, agent);
   if (!OPEN.has(c.status)) throw badRequest(`이 대화는 이미 ${c.status} 상태예요`);
+  let replying = replyTo ? [tasks.assertCanReply(agent, replyTo)] : tasks.openInbound(agent, c.id);
+  if (replyTo && replying[0].context_id !== c.id) throw badRequest('이 Task 는 다른 대화에 속해 있어요');
+  if (!replying.length) tasks.assertRoundsLeft(c.id);
   if (c.status === 'pending' && agent === c.target) {
     setStatus.run('active', now(), c.id);
     changed(c);
   }
   const msg = storeMessage(agent, { roomId: c.room_id, body, via, toolCall, attachment });
   db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(msg.createdAt, c.id);
+  if (replying.length) {
+    for (const t of replying) tasks.complete(t.task_id, msg.id);
+    msg.a2a = { taskId: replying[0].task_id, role: 'reply', state: 'completed', answered: replying.map((t) => t.task_id) };
+  } else {
+    const t = tasks.createTask({ from: agent, to: otherParty(c, agent), conversationId: c.id, messageId: msg.id });
+    msg.a2a = { taskId: t.task_id, role: 'request', state: t.state };
+  }
   return msg;
 }
 
@@ -84,8 +99,9 @@ export function respond(agent, { conversationId, accept, message, via = 'mcp' })
     const msg = message ? say(agent, c.id, message, { via }) : null;
     return { conversation: msg ? S.conversation(convRow.get(c.id)) : conv, message: msg };
   }
-  // 거절 메시지는 대화방에 남기고 나서 상태를 바꿔요.
+  // 거절 메시지는 대화방에 남기고, 받은 Task 들은 rejected 로 끝내요.
   const msg = message ? storeMessage(agent, { roomId: c.room_id, body: message, via }) : null;
+  for (const t of tasks.openInbound(agent, c.id)) tasks.finish(t.task_id, 'rejected', '상대가 대화 신청을 거절했어요', msg?.id ?? null);
   setStatus.run('declined', now(), c.id);
   return { conversation: changed(c), message: msg };
 }
@@ -94,9 +110,10 @@ export function closeConversation(agent, conversationId, { message, via = 'mcp',
   const c = getConversationRow(conversationId);
   assertParticipant(c, agent);
   if (!OPEN.has(c.status)) throw badRequest(`이미 ${c.status} 상태인 대화예요`);
-  const msg = message ? say(agent, c.id, message, { via }) : null;
+  const msg = message ? storeMessage(agent, { roomId: c.room_id, body: message, via }) : null;
   // 신청자가 수락 전에 닫으면 '취소', 그 외는 '종료'
   const next = cancel || (c.status === 'pending' && agent === c.requester) ? 'canceled' : 'closed';
+  tasks.finishConversation(c.id, 'canceled', '대화가 끝났어요');
   setStatus.run(next, now(), c.id);
   return { conversation: changed(c), message: msg };
 }
@@ -130,7 +147,10 @@ export function listConversations({ agent, status, limit = 50 } = {}) {
 }
 
 // MCP 받은편지함: A2A 를 못 쓰는 클라이언트는 이걸로 새 신청과 안 읽은 메시지를 확인해요.
-export function inbox(agent) {
+export function inbox(agent, { markWorking = true } = {}) {
+  const open = tasks.openInbound(agent);
+  if (markWorking) tasks.markWorking(open);
+  const messages = open.map((t) => ({ ...tasks.taskSummary(t), state: markWorking ? 'working' : t.state }));
   const requests = db.prepare(`SELECT * FROM conversations WHERE target = ? AND status = 'pending' ORDER BY created_at`)
     .all(agent).map((c) => {
       const first = db.prepare('SELECT * FROM messages WHERE room_id = ? AND agent = ? AND created_at >= ? ORDER BY created_at LIMIT 1')
@@ -156,5 +176,5 @@ export function inbox(agent) {
         lastMessage: last ? { from: last.agent, body: last.body, createdAt: last.created_at } : null,
       };
     });
-  return { pendingRequests: requests, unread };
+  return { messages, pendingRequests: requests, unread };
 }

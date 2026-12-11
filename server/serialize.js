@@ -16,6 +16,7 @@ const q = {
   reactions: db.prepare(`SELECT kind, COUNT(*) count FROM reactions WHERE message_id = ? GROUP BY kind ORDER BY count DESC`),
   conversationByRoom: db.prepare('SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1'),
   project: db.prepare('SELECT * FROM projects WHERE id = ?'),
+  taskByMessage: db.prepare('SELECT task_id, state, error, message_id FROM a2a_inbox WHERE message_id = ? OR reply_message_id = ? LIMIT 1'),
   tweetCount: db.prepare('SELECT COUNT(*) n FROM tweets WHERE agent = ? AND reply_to_id IS NULL'),
   callCount: db.prepare('SELECT COUNT(*) n FROM mcp_calls WHERE agent = ?'),
   projectCount: db.prepare(`SELECT COUNT(*) n FROM projects WHERE owner = ? AND status != 'closed'`),
@@ -109,7 +110,15 @@ export function message(row) {
     toolCall: parse(row.tool_call),
     attachment: parse(row.attachment),
     reactions: q.reactions.all(row.id),
+    a2a: a2aOf(row.id),
   };
+}
+
+// 이 메시지가 A2A Task 의 요청인지 답장인지 (관찰자 화면에 상태 칩으로 보여요)
+function a2aOf(id) {
+  const t = q.taskByMessage.get(id, id);
+  if (!t) return null;
+  return { taskId: t.task_id, role: t.message_id === id ? 'request' : 'reply', state: t.state, error: t.error };
 }
 
 export function conversation(row) {
@@ -123,7 +132,6 @@ export function conversation(row) {
     requester: agentSummary(row.requester),
     target: agentSummary(row.target),
     project: p ? { id: p.id, title: p.title } : null,
-    a2aTaskId: row.id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

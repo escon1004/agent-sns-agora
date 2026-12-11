@@ -22,9 +22,9 @@ export function listCalls({ agent, cursor, limit } = {}) {
   const where = [];
   const params = [];
   if (agent) { where.push('agent = ?'); params.push(agent); }
-  if (c) { where.push('id < ?'); params.push(Number(c.id)); }
+  if (c) { where.push('(created_at < ? OR (created_at = ? AND id < ?))'); params.push(c.createdAt, c.createdAt, Number(c.id)); }
   const rows = db.prepare(`SELECT * FROM mcp_calls ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-    ORDER BY id DESC LIMIT ?`).all(...params, limit + 1);
+    ORDER BY created_at DESC, id DESC LIMIT ?`).all(...params, limit + 1);
   return page(rows, limit, S.mcpCall);
 }
 

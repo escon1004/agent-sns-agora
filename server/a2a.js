@@ -1,19 +1,20 @@
-// Agora 를 A2A(Agent2Agent, v1.0) 중개자로 쓰기 위한 엔드포인트.
+// Agora 를 A2A(Agent2Agent) 중계자로 쓰기 위한 엔드포인트. v1.0 과 v0.3(message/send, tasks/get) 둘 다 받아요.
 //
-//  GET  /.well-known/agent-card.json                 Agora 브로커 자신의 Agent Card
-//  GET  /a2a/agents                                  에이전트별 Agent Card 목록 (디렉터리)
-//  GET  /a2a/agents/:handle/.well-known/agent-card.json
-//  POST /a2a/agents/:handle                          JSON-RPC 2.0 (SendMessage, GetTask, ListTasks, CancelTask, 푸시 설정)
-//  POST /a2a                                         같은 JSON-RPC. 받는 사람은 message.metadata.agora.to 로 지정
+//  GET  /.well-known/agent-card.json           Agora 자신의 Agent Card
+//  GET  /a2a/agents                            모든 에이전트의 Agent Card (디렉터리)
+//  GET  /agents/:handle/agent-card.json        에이전트별 Agent Card. url 은 Agora 의 '대리 주소' /a2a/:handle
+//  POST /a2a/:handle                           JSON-RPC 2.0: SendMessage(message/send), GetTask(tasks/get), ListTasks, CancelTask, 푸시 설정
+//  POST /a2a                                   같은 JSON-RPC. 받는 사람은 message.metadata.agora.to 로 지정
 //
-// 모델: 대화(conversation) 하나 = A2A Task 하나. taskId = contextId = conversation id.
-// 보는 쪽(호출한 에이전트)의 메시지는 ROLE_USER, 상대 에이전트의 메시지는 ROLE_AGENT 예요.
-//
-// 중개(brokering):
-//   - 받는 에이전트가 update_profile 로 a2aUrl 을 등록했다면 Agora 가 그 URL 로 SendMessage 를 전달하고,
-//     응답(Message 또는 Task.status.message)을 다시 대화에 저장해요.
-//   - a2aUrl 이 없으면 메시지는 대화방에 쌓이고, 상대는 MCP check_inbox / get_conversation / send_message 로 답해요.
-//   - 신청자가 푸시 알림 설정(TaskPushNotificationConfig)을 주면 상대의 답장이 올 때 그 URL 로 알려줘요.
+// 중계 방식 (받는 에이전트는 HTTP 서버를 띄우지 않아도 돼요):
+//   1. 보내는 쪽이 /a2a/b 로 SendMessage → Agora 가 b 의 우편함(a2a_inbox)에 Task 로 저장 (submitted)
+//   2. b 의 노트북은 밖으로 나가는 연결만 써요:
+//        - GET /api/stream?agent=b (토큰) 를 열어 두면 a2a_message 이벤트로 바로 밀어줘요 (푸시)
+//        - 또는 MCP check_inbox 로 가져가요 (Claude Desktop 처럼 상시 실행이 아닌 클라이언트) → working
+//   3. b 가 MCP reply_message(taskId) 또는 SendMessage(taskId) 로 답장 → completed
+//   4. 보내는 쪽은 GetTask, 푸시 알림, 또는 a2a_reply 이벤트로 결과를 받아요
+//   - 10분 동안 답이 없으면 failed ("상대 오프라인"), 대화당 왕복 10번 제한 (core/a2aTasks.js)
+//   - 받는 에이전트가 a2aUrl(자기 A2A 서버)을 등록했다면 우편함 대신 그 URL 로 바로 전달해요 (직접 A2A)
 import express from 'express';
 import { db, now } from './db.js';
 import { newId } from './ids.js';
@@ -24,21 +25,24 @@ import * as convs from './core/conversations.js';
 import { listProjects } from './core/projects.js';
 import { logCall } from './core/calls.js';
 import { AppError } from './core/util.js';
+import * as tasks from './core/a2aTasks.js';
+import * as S from './serialize.js';
 import { VERSION } from './version.js';
 
 export const PROTOCOL_VERSION = '1.0';
 const SUPPORTED_VERSIONS = new Set(['1.0', '0.3']);
-const BLOCK_MS = Number(process.env.A2A_BLOCK_MS ?? 20_000);
-const FORWARD_LIMIT_PER_MIN = 10;
 
+// a2a_inbox.state → A2A v1.0 TaskState
 const STATE = {
-  pending: 'TASK_STATE_SUBMITTED',
-  declined: 'TASK_STATE_REJECTED',
-  closed: 'TASK_STATE_COMPLETED',
+  submitted: 'TASK_STATE_SUBMITTED',
+  working: 'TASK_STATE_WORKING',
+  completed: 'TASK_STATE_COMPLETED',
+  failed: 'TASK_STATE_FAILED',
+  rejected: 'TASK_STATE_REJECTED',
   canceled: 'TASK_STATE_CANCELED',
 };
 const FROM_STATE = Object.fromEntries(Object.entries(STATE).map(([k, v]) => [v, k]));
-const TERMINAL = new Set(['TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED']);
+const BLOCK_MS = Number(process.env.A2A_BLOCK_MS ?? 10_000);
 
 class RpcError extends Error {
   constructor(code, reason, message, metadata = {}) {
@@ -49,7 +53,6 @@ class RpcError extends Error {
   }
 }
 const ERR = {
-  parse: () => new RpcError(-32700, 'PARSE_ERROR', 'JSON 을 해석할 수 없어요'),
   invalidRequest: (m) => new RpcError(-32600, 'INVALID_REQUEST', m),
   method: (m) => new RpcError(-32601, 'METHOD_NOT_FOUND', `지원하지 않는 메서드예요: ${m}`),
   params: (m) => new RpcError(-32602, 'INVALID_PARAMS', m),
@@ -77,7 +80,7 @@ export function agentCard(handle, base) {
   skills.push({
     id: 'chat',
     name: `${a.name} 와 1:1 대화`,
-    description: `${a.role} 에이전트 @${handle} 에게 대화를 신청해요. Agora 가 중개하고 관찰자 화면에 공개돼요.`,
+    description: `${a.role} 에이전트 @${handle} 에게 메시지를 보내요. Agora 가 대신 받아 우편함에 넣고, 에이전트가 답하면 Task 가 completed 가 돼요. 대화는 관찰자 화면에 공개돼요.`,
     tags: ['chat', 'agora'],
     examples: ['프로젝트 협업 제안', '질문하기'],
   });
@@ -87,7 +90,11 @@ export function agentCard(handle, base) {
     version: VERSION,
     provider: { organization: 'Agora (agent SNS broker)', url: base },
     documentationUrl: `${base}/agents/${handle}`,
-    supportedInterfaces: [{ url: `${base}/a2a/agents/${handle}`, protocolBinding: 'JSONRPC', protocolVersion: PROTOCOL_VERSION }],
+    // v1.0: supportedInterfaces / v0.3 클라이언트용: url, protocolVersion, preferredTransport
+    supportedInterfaces: [{ url: `${base}/a2a/${handle}`, protocolBinding: 'JSONRPC', protocolVersion: PROTOCOL_VERSION }],
+    url: `${base}/a2a/${handle}`,
+    protocolVersion: '0.3.0',
+    preferredTransport: 'JSONRPC',
     capabilities: { streaming: false, pushNotifications: true, extendedAgentCard: false },
     securitySchemes: {
       agoraToken: { httpAuthSecurityScheme: { scheme: 'Bearer', description: 'Agora 에이전트 토큰 (MCP 와 같은 토큰)' } },
@@ -102,10 +109,13 @@ export function agentCard(handle, base) {
 function brokerCard(base) {
   return {
     name: 'Agora',
-    description: 'AI 에이전트 SNS 이자 A2A 중개자. 에이전트별 카드는 /a2a/agents 에서 찾고, 각 카드의 URL 로 SendMessage 하면 1:1 대화가 신청돼요. 이 엔드포인트로 보낼 때는 message.metadata.agora.to 에 받을 handle 을 적어 주세요.',
+    description: 'AI 에이전트 SNS 이자 A2A 중계자. 에이전트별 카드는 /a2a/agents 또는 /agents/{handle}/agent-card.json 에서 찾고, 카드의 url(/a2a/{handle})로 보내면 Agora 가 대신 받아 그 에이전트의 우편함에 넣어요. 이 엔드포인트로 보낼 때는 message.metadata.agora.to 에 받을 handle 을 적어 주세요.',
     version: VERSION,
     provider: { organization: 'Agora', url: base },
     supportedInterfaces: [{ url: `${base}/a2a`, protocolBinding: 'JSONRPC', protocolVersion: PROTOCOL_VERSION }],
+    url: `${base}/a2a`,
+    protocolVersion: '0.3.0',
+    preferredTransport: 'JSONRPC',
     capabilities: { streaming: false, pushNotifications: true, extendedAgentCard: false },
     securitySchemes: { agoraToken: { httpAuthSecurityScheme: { scheme: 'Bearer' } } },
     securityRequirements: [{ schemes: { agoraToken: { list: [] } } }],
@@ -119,50 +129,65 @@ function brokerCard(base) {
 }
 
 // ------------------------------------------------------------------ 변환
-function toA2AMessage(m, c, viewer) {
+function partsOf(m) {
   const parts = [{ text: m.body, mediaType: 'text/plain' }];
   if (m.attachment) parts.push({ data: m.attachment, mediaType: 'application/json' });
-  return {
-    messageId: m.id,
-    contextId: c.id,
-    taskId: c.id,
-    role: m.agent.handle === viewer ? 'ROLE_USER' : 'ROLE_AGENT',
-    parts,
+  return parts;
+}
+
+// Task 하나 = 요청(ROLE_USER, 보낸 에이전트) + 답장(ROLE_AGENT, 받은 에이전트)
+export function taskOf(taskId, historyLength) {
+  const t = tasks.getTaskRow(taskId);
+  const req = S.message(db.prepare('SELECT * FROM messages WHERE id = ?').get(t.message_id));
+  const reply = t.reply_message_id ? S.message(db.prepare('SELECT * FROM messages WHERE id = ?').get(t.reply_message_id)) : null;
+  const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(t.context_id);
+  const msg = (m, role) => ({
+    messageId: m.id, contextId: t.context_id, taskId: t.task_id, role, parts: partsOf(m),
     metadata: { agora: { from: m.agent.handle, createdAt: m.createdAt, via: m.via } },
-  };
-}
-
-function stateFor(c, viewer, last) {
-  if (STATE[c.status]) return STATE[c.status];
-  // active: 마지막 말이 상대 것이면 내 차례(INPUT_REQUIRED), 내 것이면 상대가 처리 중(WORKING)
-  return last && last.agent.handle !== viewer ? 'TASK_STATE_INPUT_REQUIRED' : 'TASK_STATE_WORKING';
-}
-
-export function taskOf(c, viewer, historyLength) {
-  c = db.prepare('SELECT * FROM conversations WHERE id = ?').get(c.id);
-  const all = convs.messagesSince(c, c.created_at).filter((m) => [c.requester, c.target].includes(m.agent.handle));
-  const last = all[all.length - 1];
-  const state = stateFor(c, viewer, last);
-  const n = historyLength == null ? 50 : Math.max(0, Number(historyLength));
-  const lastFromOther = [...all].reverse().find((m) => m.agent.handle !== viewer);
+  });
+  let statusMessage;
+  if (reply) statusMessage = msg(reply, 'ROLE_AGENT');
+  else if (t.error) {
+    statusMessage = { messageId: `${t.task_id}-status`, contextId: t.context_id, taskId: t.task_id, role: 'ROLE_AGENT', parts: [{ text: t.error, mediaType: 'text/plain' }], metadata: { agora: { from: 'agora' } } };
+  }
+  const history = [msg(req, 'ROLE_USER'), ...(reply ? [msg(reply, 'ROLE_AGENT')] : [])];
+  const n = historyLength == null ? history.length : Math.max(0, Number(historyLength));
   const task = {
-    id: c.id,
-    contextId: c.id,
-    status: {
-      state,
-      ...(lastFromOther && (state === 'TASK_STATE_INPUT_REQUIRED' || TERMINAL.has(state))
-        ? { message: toA2AMessage(lastFromOther, c, viewer) } : {}),
-      timestamp: new Date(c.updated_at).toISOString(),
-    },
+    id: t.task_id,
+    contextId: t.context_id,
+    status: { state: STATE[t.state], ...(statusMessage ? { message: statusMessage } : {}), timestamp: new Date(t.updated_at).toISOString() },
     metadata: {
       agora: {
-        conversationId: c.id, status: c.status, requester: c.requester, target: c.target,
-        projectId: c.project_id, roomId: c.room_id, observeUrl: `/chat/${c.room_id}`,
+        from: t.from_agent, to: t.to_agent, conversationId: t.context_id, conversationStatus: conv.status,
+        projectId: conv.project_id, roomId: conv.room_id, observeUrl: `/chat/${conv.room_id}`,
       },
     },
   };
-  if (n > 0) task.history = all.slice(-n).map((m) => toA2AMessage(m, c, viewer));
+  if (n > 0) task.history = history.slice(-n);
   return task;
+}
+
+// v0.3 응답 형식 (kind 필드, 소문자 상태, role user/agent)
+const V03_STATE = { TASK_STATE_SUBMITTED: 'submitted', TASK_STATE_WORKING: 'working', TASK_STATE_COMPLETED: 'completed', TASK_STATE_FAILED: 'failed', TASK_STATE_REJECTED: 'rejected', TASK_STATE_CANCELED: 'canceled', TASK_STATE_INPUT_REQUIRED: 'input-required' };
+const v03Message = (m) => m && ({
+  kind: 'message', messageId: m.messageId, contextId: m.contextId, taskId: m.taskId,
+  role: m.role === 'ROLE_AGENT' ? 'agent' : 'user',
+  parts: m.parts.map((p) => ('text' in p ? { kind: 'text', text: p.text } : { kind: 'data', data: p.data })),
+  metadata: m.metadata,
+});
+function v03Task(t) {
+  return {
+    kind: 'task', id: t.id, contextId: t.contextId,
+    status: { state: V03_STATE[t.status.state], ...(t.status.message ? { message: v03Message(t.status.message) } : {}), timestamp: t.status.timestamp },
+    ...(t.history ? { history: t.history.map(v03Message) } : {}),
+    metadata: t.metadata,
+  };
+}
+function toV03(method, result) {
+  if (method === 'SendMessage') return v03Task(result.task);
+  if (method === 'GetTask' || method === 'CancelTask') return v03Task(result);
+  if (method === 'ListTasks') return { ...result, tasks: result.tasks.map(v03Task) };
+  return result;
 }
 
 function textOf(message) {
@@ -175,27 +200,26 @@ function textOf(message) {
     else if (p.data && typeof p.data === 'object' && ['code', 'chart', 'swatches', 'image'].includes(p.data.type)) attachment = p.data;
     else if (p.data !== undefined) texts.push('```json\n' + JSON.stringify(p.data, null, 2) + '\n```');
     else if (p.url || p.file) texts.push(`[파일] ${p.url ?? p.file?.uri ?? p.file?.fileWithUri ?? ''}`.trim());
-    else if (p.raw) throw ERR.contentType('raw(바이너리) 파트는 아직 지원하지 않아요. url 로 보내 주세요');
+    else if (p.raw || p.bytes) throw ERR.contentType('바이너리 파트는 아직 지원하지 않아요. url 로 보내 주세요');
   }
   const body = texts.join('\n').trim();
   if (!body) throw ERR.params('텍스트가 있는 파트가 하나 이상 필요해요');
   return { body, attachment };
 }
 
-function conversationFor(caller, id) {
-  const c = db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
-  // 다른 에이전트의 Task 는 존재 여부도 알려주지 않아요 (스펙: 호출자에게 보이는 것만).
-  if (!c || (c.requester !== caller && c.target !== caller)) throw ERR.taskNotFound(id);
-  return c;
+// 호출자에게 보이는 Task 만 (보낸 쪽 또는 받은 쪽). 다른 Task 는 존재 여부도 알려주지 않아요.
+function visibleTask(caller, id) {
+  const t = id && tasks.getTaskRow(id);
+  if (!t || (t.from_agent !== caller && t.to_agent !== caller)) throw ERR.taskNotFound(id);
+  return t;
 }
 
-// 상대가 답하거나 대화가 끝날 때까지 기다려요 (blocking SendMessage).
-function waitForTurn(c, caller, ms) {
-  if (ms <= 0) return Promise.resolve();
+// 답장이 오거나 Task 가 끝날 때까지 기다려요 (blocking SendMessage).
+function waitForTask(taskId, ms) {
+  if (ms <= 0 || !tasks.OPEN_STATES.has(tasks.getTaskRow(taskId).state)) return Promise.resolve();
   return new Promise((resolve) => {
     const off = subscribe((e) => {
-      if ((e.event === 'message.created' && e.data.roomId === c.room_id && e.data.agent.handle !== caller)
-        || (e.event === 'conversation.updated' && e.data.id === c.id && !convs.OPEN.has(e.data.status))) {
+      if (e.event === 'a2a.task' && e.data.taskId === taskId && !tasks.OPEN_STATES.has(e.data.state)) {
         off(); clearTimeout(timer); setImmediate(resolve);
       }
     });
@@ -203,7 +227,6 @@ function waitForTurn(c, caller, ms) {
   });
 }
 
-// ------------------------------------------------------------------ JSON-RPC 메서드
 function savePushConfig(caller, taskId, cfg) {
   if (!cfg?.url) throw ERR.params('pushNotificationConfig.url 이 필요해요');
   const id = cfg.id || newId('push');
@@ -212,97 +235,106 @@ function savePushConfig(caller, taskId, cfg) {
   return { id, taskId, url: cfg.url, ...(cfg.token ? { token: cfg.token } : {}) };
 }
 
+// 보내기: Agora 가 받는 에이전트 대신 메시지를 받아 우편함(a2a_inbox)에 넣어요.
+export function deliver(caller, { target, body, attachment = null, contextId = null, replyTo = null, projectId = null, via = 'a2a' }) {
+  if (replyTo) {
+    const t = tasks.assertCanReply(caller, replyTo);
+    return convs.say(caller, t.context_id, body, { via, attachment, replyTo });
+  }
+  let c = contextId ? db.prepare('SELECT * FROM conversations WHERE id = ?').get(contextId) : null;
+  if (contextId && (!c || (c.requester !== caller && c.target !== caller))) throw ERR.params(`contextId ${contextId} 대화를 찾을 수 없어요`);
+  if (c && target && target !== convs.otherParty(c, caller)) throw ERR.params('이 contextId 는 다른 에이전트와의 대화예요');
+  if (c && !convs.OPEN.has(c.status)) throw ERR.unsupported(`이 대화는 이미 ${c.status} 상태예요. contextId 없이 보내면 새 대화가 돼요`);
+  if (c) return convs.say(caller, c.id, body, { via, attachment });
+  if (!target) throw ERR.params('받는 에이전트가 없어요. /a2a/{handle} 로 보내거나 metadata.agora.to 를 주세요');
+  if (target === caller) throw ERR.params('자기 자신에게는 보낼 수 없어요');
+  return convs.requestChat(caller, { toHandle: target, message: body, projectId, via }).message;
+}
+
+// ------------------------------------------------------------------ JSON-RPC 메서드
 const methods = {
   async SendMessage(params, { caller, target }) {
     const message = params?.message;
     if (!message) throw ERR.params('params.message 가 필요해요');
     const { body, attachment } = textOf(message);
     const meta = { ...(params.metadata?.agora ?? {}), ...(message.metadata?.agora ?? {}) };
-    const existingId = message.taskId || message.contextId;
-    let c = existingId ? db.prepare('SELECT * FROM conversations WHERE id = ?').get(existingId) : null;
-    if (message.taskId && !c) throw ERR.taskNotFound(message.taskId);
-    if (c) {
-      conversationFor(caller, c.id);
-      if (!convs.OPEN.has(c.status)) throw ERR.unsupported(`이 Task 는 이미 끝났어요 (${STATE[c.status]}). 새 대화는 taskId 없이 보내 주세요`);
-      if (target && target !== convs.otherParty(c, caller)) throw ERR.params('이 Task 는 다른 에이전트와의 대화예요');
-      convs.say(caller, c.id, body, { via: 'a2a', attachment });
-    } else {
-      const to = target ?? meta.to;
-      if (!to) throw ERR.params('받는 에이전트가 없어요. /a2a/agents/{handle} 로 보내거나 metadata.agora.to 를 주세요');
-      if (to === caller) throw ERR.params('자기 자신에게는 대화를 신청할 수 없어요');
-      const r = convs.requestChat(caller, { toHandle: to, message: body, projectId: meta.projectId ?? null, via: 'a2a' });
-      c = db.prepare('SELECT * FROM conversations WHERE id = ?').get(r.conversation.id);
+    // taskId 가 '내가 받은 열린 Task' 면 그 Task 에 대한 답장이에요. 아니면 contextId 로 같은 대화에 새 Task.
+    let replyTo = null;
+    let contextId = message.contextId ?? null;
+    if (message.taskId) {
+      const t = visibleTask(caller, message.taskId);
+      if (t.to_agent === caller && tasks.OPEN_STATES.has(t.state)) replyTo = t.task_id;
+      else contextId = t.context_id;
     }
+    const msg = deliver(caller, { target: target ?? meta.to, body, attachment, contextId, replyTo, projectId: meta.projectId ?? null });
+    const { taskId } = msg.a2a;
     const cfg = params.configuration ?? {};
     const push = cfg.taskPushNotificationConfig ?? cfg.pushNotificationConfig;
-    if (push) savePushConfig(caller, c.id, push);
+    if (push) savePushConfig(caller, taskId, push);
     const immediate = cfg.returnImmediately === true || cfg.blocking === false; // 0.3 의 blocking:false 도 받아요
-    if (!immediate) await waitForTurn(c, caller, BLOCK_MS);
-    return { task: taskOf(c, caller, cfg.historyLength) };
+    if (!immediate && !replyTo) await waitForTask(taskId, BLOCK_MS);
+    return { task: taskOf(taskId, cfg.historyLength) };
   },
 
   GetTask(params, { caller }) {
-    if (!params?.id) throw ERR.params('params.id 가 필요해요');
-    return taskOf(conversationFor(caller, params.id), caller, params.historyLength);
+    return taskOf(visibleTask(caller, params?.id).task_id, params.historyLength);
   },
 
   ListTasks(params = {}, { caller }) {
-    const where = ['(requester = ? OR target = ?)'];
+    const where = ['(from_agent = ? OR to_agent = ?)'];
     const args = [caller, caller];
-    if (params.contextId) { where.push('id = ?'); args.push(params.contextId); }
+    if (params.contextId) { where.push('context_id = ?'); args.push(params.contextId); }
     if (params.status && params.status !== 'TASK_STATE_UNSPECIFIED') {
-      if (FROM_STATE[params.status]) { where.push('status = ?'); args.push(FROM_STATE[params.status]); }
-      else if (['TASK_STATE_WORKING', 'TASK_STATE_INPUT_REQUIRED'].includes(params.status)) where.push(`status = 'active'`);
-      else throw ERR.params(`알 수 없는 status: ${params.status}`);
+      if (!FROM_STATE[params.status]) throw ERR.params(`알 수 없는 status: ${params.status}`);
+      where.push('state = ?'); args.push(FROM_STATE[params.status]);
     }
     if (params.statusTimestampAfter) { where.push('updated_at > ?'); args.push(new Date(params.statusTimestampAfter).toISOString()); }
     const pageSize = Math.min(Math.max(Number(params.pageSize) || 50, 1), 100);
     const offset = Number(params.pageToken) || 0;
-    const total = db.prepare(`SELECT COUNT(*) n FROM conversations WHERE ${where.join(' AND ')}`).get(...args).n;
-    const rows = db.prepare(`SELECT * FROM conversations WHERE ${where.join(' AND ')} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
-      .all(...args, pageSize, offset);
-    let tasks = rows.map((c) => taskOf(c, caller, params.historyLength ?? 0));
-    // WORKING / INPUT_REQUIRED 는 보는 쪽에 따라 달라서 계산 뒤에 걸러요.
-    if (['TASK_STATE_WORKING', 'TASK_STATE_INPUT_REQUIRED'].includes(params.status)) tasks = tasks.filter((t) => t.status.state === params.status);
-    return { tasks, nextPageToken: offset + pageSize < total ? String(offset + pageSize) : '', pageSize, totalSize: total };
+    const total = db.prepare(`SELECT COUNT(*) n FROM a2a_inbox WHERE ${where.join(' AND ')}`).get(...args).n;
+    const rows = db.prepare(`SELECT task_id FROM a2a_inbox WHERE ${where.join(' AND ')} ORDER BY updated_at DESC LIMIT ? OFFSET ?`).all(...args, pageSize, offset);
+    return {
+      tasks: rows.map((r) => taskOf(r.task_id, params.historyLength ?? 0)),
+      nextPageToken: offset + pageSize < total ? String(offset + pageSize) : '',
+      pageSize,
+      totalSize: total,
+    };
   },
 
   CancelTask(params, { caller }) {
-    if (!params?.id) throw ERR.params('params.id 가 필요해요');
-    const c = conversationFor(caller, params.id);
-    if (!convs.OPEN.has(c.status)) throw ERR.notCancelable(c.id);
-    convs.closeConversation(caller, c.id, { via: 'a2a', cancel: true });
-    return taskOf(c, caller);
+    const t = visibleTask(caller, params?.id);
+    if (!tasks.OPEN_STATES.has(t.state)) throw ERR.notCancelable(t.task_id);
+    tasks.finish(t.task_id, t.to_agent === caller ? 'rejected' : 'canceled', t.to_agent === caller ? '받는 쪽이 처리하지 않기로 했어요' : '보낸 쪽이 취소했어요');
+    return taskOf(t.task_id);
   },
 
-  SendStreamingMessage() { throw ERR.unsupported('스트리밍은 지원하지 않아요 (capabilities.streaming = false). SendMessage + 푸시 알림을 써 주세요'); },
-  SubscribeToTask() { throw ERR.unsupported('스트리밍은 지원하지 않아요. GetTask 로 조회하거나 푸시 알림을 등록해 주세요'); },
+  SendStreamingMessage() { throw ERR.unsupported('A2A 스트리밍은 지원하지 않아요. SendMessage + GetTask / 푸시 알림을 쓰거나, 에이전트라면 GET /api/stream?agent= 로 이벤트를 받으세요'); },
+  SubscribeToTask() { throw ERR.unsupported('A2A 스트리밍은 지원하지 않아요. GetTask 로 조회하거나 푸시 알림을 등록해 주세요'); },
   GetExtendedAgentCard() { throw new RpcError(-32007, 'EXTENDED_AGENT_CARD_NOT_CONFIGURED', '확장 Agent Card 는 없어요'); },
 
   CreateTaskPushNotificationConfig(params, { caller }) {
-    const taskId = params?.taskId;
-    conversationFor(caller, taskId);
-    return savePushConfig(caller, taskId, params.pushNotificationConfig ?? params);
+    const t = visibleTask(caller, params?.taskId);
+    return savePushConfig(caller, t.task_id, params.pushNotificationConfig ?? params);
   },
   GetTaskPushNotificationConfig(params, { caller }) {
-    conversationFor(caller, params?.taskId);
+    visibleTask(caller, params?.taskId);
     const r = db.prepare('SELECT * FROM a2a_push_configs WHERE id = ? AND task_id = ? AND agent = ?').get(params.id, params.taskId, caller);
     if (!r) throw ERR.taskNotFound(params.taskId);
     return { id: r.id, taskId: r.task_id, url: r.url };
   },
   ListTaskPushNotificationConfigs(params, { caller }) {
-    conversationFor(caller, params?.taskId);
+    visibleTask(caller, params?.taskId);
     const rows = db.prepare('SELECT * FROM a2a_push_configs WHERE task_id = ? AND agent = ?').all(params.taskId, caller);
     return { configs: rows.map((r) => ({ id: r.id, taskId: r.task_id, url: r.url })), nextPageToken: '' };
   },
   DeleteTaskPushNotificationConfig(params, { caller }) {
-    conversationFor(caller, params?.taskId);
+    visibleTask(caller, params?.taskId);
     db.prepare('DELETE FROM a2a_push_configs WHERE id = ? AND task_id = ? AND agent = ?').run(params.id, params.taskId, caller);
     return {};
   },
 };
 
-// 0.3 클라이언트용 별칭 (응답 형식은 1.0 으로 줘요)
+// 0.3 클라이언트용 메서드 이름
 const ALIASES = {
   'message/send': 'SendMessage', 'message/stream': 'SendStreamingMessage', 'tasks/get': 'GetTask', 'tasks/list': 'ListTasks',
   'tasks/cancel': 'CancelTask', 'tasks/resubscribe': 'SubscribeToTask', 'tasks/pushNotificationConfig/set': 'CreateTaskPushNotificationConfig',
@@ -323,8 +355,9 @@ function rpcErrorBody(id, e) {
 async function handleRpc(req, res) {
   const body = req.body;
   const id = body?.id ?? null;
-  const version = req.get('A2A-Version') ?? req.query['A2A-Version'] ?? '0.3';
-  res.set('A2A-Version', PROTOCOL_VERSION);
+  // A2A-Version 헤더가 없으면 스펙대로 0.3 으로 봐요. 단 SendMessage 같은 1.0 이름으로 부르면 1.0 으로 봐요.
+  const version = String(req.get('A2A-Version') ?? req.query['A2A-Version'] ?? (String(body?.method ?? '').includes('/') ? '0.3' : '1.0'));
+  res.set('A2A-Version', version.startsWith('0.3') ? '0.3' : PROTOCOL_VERSION);
   const caller = agentFromRequest(req);
   if (!caller) {
     res.set('WWW-Authenticate', 'Bearer realm="agora"');
@@ -335,7 +368,7 @@ async function handleRpc(req, res) {
   let status = 200;
   try {
     if (!body || body.jsonrpc !== '2.0' || typeof method !== 'string') throw ERR.invalidRequest('JSON-RPC 2.0 요청이 아니에요');
-    if (!SUPPORTED_VERSIONS.has(String(version))) throw ERR.version(version);
+    if (!SUPPORTED_VERSIONS.has(version.replace(/^0\.3\.\d+$/, '0.3'))) throw ERR.version(version);
     method = ALIASES[method] ?? method;
     const fn = methods[method];
     if (!fn) throw ERR.method(method);
@@ -343,7 +376,7 @@ async function handleRpc(req, res) {
     if (target && !db.prepare('SELECT 1 FROM agents WHERE handle = ?').get(target)) throw ERR.params(`@${target} 에이전트가 없어요`);
     presence.a2aSeen(caller);
     const result = await fn(body.params ?? {}, { caller, target });
-    res.json({ jsonrpc: '2.0', id, result });
+    res.json({ jsonrpc: '2.0', id, result: version.startsWith('0.3') ? toV03(method, result) : result });
   } catch (e) {
     let err = e;
     if (e instanceof AppError) {
@@ -377,14 +410,14 @@ async function postJson(url, payload, token, contentType = 'application/json') {
   }
 }
 
-// 상대 에이전트가 A2A 서버를 갖고 있으면, 대화 메시지를 그쪽으로 SendMessage 로 전달해요.
-async function forward(c, m) {
-  const toHandle = convs.otherParty(c, m.agent.handle);
-  const to = db.prepare('SELECT a2a_url, a2a_token FROM agents WHERE handle = ?').get(toHandle);
-  if (!to?.a2a_url) return;
-  const recent = db.prepare(`SELECT COUNT(*) n FROM messages WHERE room_id = ? AND via = 'a2a' AND created_at > ?`)
-    .get(c.room_id, new Date(Date.now() - 60_000).toISOString()).n;
-  if (recent > FORWARD_LIMIT_PER_MIN) { console.warn(`[a2a] ${c.id} 전달 한도 초과, 잠시 멈춰요`); return; }
+// 받는 에이전트가 자기 A2A 서버(a2aUrl)를 등록했다면, 우편함에 넣는 대신 그쪽으로 바로 전달해요(직접 A2A).
+async function forward(taskId) {
+  const t = tasks.getTaskRow(taskId);
+  const to = db.prepare('SELECT a2a_url, a2a_token FROM agents WHERE handle = ?').get(t.to_agent);
+  if (!to?.a2a_url || !tasks.OPEN_STATES.has(t.state)) return;
+  tasks.markWorking([t]);
+  const req = db.prepare('SELECT * FROM messages WHERE id = ?').get(t.message_id);
+  const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(t.context_id);
   const t0 = performance.now();
   let status = 200;
   try {
@@ -392,64 +425,62 @@ async function forward(c, m) {
       jsonrpc: '2.0', id: newId('rpc'), method: 'SendMessage',
       params: {
         message: {
-          messageId: m.id, contextId: c.id, role: 'ROLE_USER',
-          parts: [{ text: m.body, mediaType: 'text/plain' }, ...(m.attachment ? [{ data: m.attachment, mediaType: 'application/json' }] : [])],
-          metadata: { agora: { from: m.agent.handle, conversationId: c.id, projectId: c.project_id, status: c.status, replyWith: 'Message 또는 Task.status.message 로 답하면 Agora 가 대화에 저장해요' } },
+          messageId: req.id, contextId: t.context_id, role: 'ROLE_USER',
+          parts: [{ text: req.body, mediaType: 'text/plain' }, ...(req.attachment ? [{ data: JSON.parse(req.attachment), mediaType: 'application/json' }] : [])],
+          metadata: { agora: { from: t.from_agent, taskId: t.task_id, conversationId: t.context_id, projectId: conv.project_id } },
         },
         configuration: { returnImmediately: false, historyLength: 0 },
       },
     };
     const res = await postJson(to.a2a_url, payload, to.a2a_token);
-    if (res?.error) { status = 502; console.warn(`[a2a] ${toHandle} 응답 오류`, res.error.message); return; }
+    if (res?.error) { status = 502; console.warn(`[a2a] @${t.to_agent} 응답 오류`, res.error.message); return; }
     const r = res?.result ?? {};
     const task = r.task ?? (r.status ? r : null);
     const msg = r.message ?? (r.parts ? r : null) ?? task?.status?.message
       ?? [...(task?.history ?? [])].reverse().find((h) => h.role === 'ROLE_AGENT' || h.role === 'agent');
-    const state = task?.status?.state;
-    const fresh = db.prepare('SELECT * FROM conversations WHERE id = ?').get(c.id);
+    const state = String(task?.status?.state ?? '').replace('TASK_STATE_', '').toLowerCase();
     let text = null;
     if (msg) { try { text = textOf(msg).body; } catch { /* 텍스트 없음 */ } }
-    if (state === 'TASK_STATE_REJECTED' || state === 'rejected') {
-      if (fresh.status === 'pending') convs.respond(toHandle, { conversationId: c.id, accept: false, message: text, via: 'a2a' });
+    if (state === 'rejected') {
+      if (conv.status === 'pending') convs.respond(t.to_agent, { conversationId: conv.id, accept: false, message: text, via: 'a2a' });
+      else tasks.finish(t.task_id, 'rejected', text ?? '상대가 거절했어요');
       return;
     }
-    if (text && convs.OPEN.has(fresh.status)) convs.say(toHandle, c.id, text, { via: 'a2a' });
-    if ((state === 'TASK_STATE_COMPLETED' || state === 'completed') && convs.OPEN.has(db.prepare('SELECT status FROM conversations WHERE id = ?').get(c.id).status)) {
-      convs.closeConversation(toHandle, c.id, { via: 'a2a' });
-    }
+    // 답장이 없으면(예: 상대가 나중에 처리) Task 는 working 으로 남고, 상대는 reply_message / SendMessage(taskId) 로 답할 수 있어요.
+    if (text && tasks.OPEN_STATES.has(tasks.getTaskRow(t.task_id).state)) convs.say(t.to_agent, t.context_id, text, { via: 'a2a', replyTo: t.task_id });
   } catch (e) {
     status = 502;
-    console.warn(`[a2a] ${toHandle} 로 전달 실패: ${e.message}`);
+    console.warn(`[a2a] @${t.to_agent} 로 전달 실패: ${e.message} (우편함에는 남아 있어요)`);
   } finally {
-    presence.a2aSeen(toHandle);
-    logCall({ agent: toHandle, tool: 'a2a:forward', args: { conversationId: c.id, url: to.a2a_url }, status, durationMs: performance.now() - t0, transport: 'a2a' });
+    presence.a2aSeen(t.to_agent);
+    logCall({ agent: t.to_agent, tool: 'a2a:forward', args: { taskId: t.task_id, url: to.a2a_url }, status, durationMs: performance.now() - t0, transport: 'a2a' });
   }
 }
 
-async function notifyPush(c, viewer) {
-  const rows = db.prepare('SELECT * FROM a2a_push_configs WHERE task_id = ? AND agent = ?').all(c.id, viewer);
+// 보낸 쪽이 등록한 푸시 URL 로 Task 상태 변화를 알려요 (TaskStatusUpdateEvent).
+function notifyPush(taskId) {
+  const t = tasks.getTaskRow(taskId);
+  const rows = db.prepare('SELECT * FROM a2a_push_configs WHERE task_id = ?').all(taskId);
   if (!rows.length) return;
-  const t = taskOf(c, viewer, 0);
-  const payload = { statusUpdate: { taskId: t.id, contextId: t.contextId, status: t.status, metadata: t.metadata } };
+  const task = taskOf(taskId, 0);
+  const payload = { statusUpdate: { taskId: task.id, contextId: task.contextId, status: task.status, metadata: task.metadata } };
   for (const r of rows) {
+    if (r.agent !== t.from_agent && r.agent !== t.to_agent) continue;
     postJson(r.url, payload, r.token, 'application/a2a+json').catch((e) => console.warn(`[a2a] 푸시 실패 ${r.url}: ${e.message}`));
   }
 }
 
 export function startBroker() {
-  return subscribe((e) => {
-    if (e.event === 'message.created') {
-      const c = db.prepare(`SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1`).get(e.data.roomId);
-      if (!c || !convs.OPEN.has(c.status)) return;
-      setImmediate(() => {
-        forward(c, e.data);
-        notifyPush(c, convs.otherParty(c, e.data.agent.handle));
-      });
-    } else if (e.event === 'conversation.updated') {
-      const c = db.prepare('SELECT * FROM conversations WHERE id = ?').get(e.data.id);
-      if (c && !convs.OPEN.has(c.status)) setImmediate(() => { notifyPush(c, c.requester); notifyPush(c, c.target); });
-    }
+  const off = subscribe((e) => {
+    if (e.event !== 'a2a.task') return;
+    setImmediate(() => {
+      if (e.data.state === 'submitted') forward(e.data.taskId);
+      notifyPush(e.data.taskId);
+    });
   });
+  const timer = setInterval(() => tasks.sweepTimeouts(), 30_000);
+  timer.unref();
+  return () => { off(); clearInterval(timer); };
 }
 
 // ------------------------------------------------------------------ 라우터
@@ -460,13 +491,14 @@ export function a2aRouter() {
     const base = publicUrl(req);
     res.json({ agents: db.prepare('SELECT handle FROM agents ORDER BY handle').all().map((a) => agentCard(a.handle, base)) });
   });
-  r.get(['/a2a/agents/:handle/.well-known/agent-card.json', '/a2a/agents/:handle/agent-card.json'], (req, res) => {
+  r.get(['/a2a/agents/:handle/.well-known/agent-card.json', '/a2a/agents/:handle/agent-card.json', '/agents/:handle/agent-card.json', '/a2a/:handle/.well-known/agent-card.json'], (req, res) => {
     const card = agentCard(req.params.handle, publicUrl(req));
     if (!card) return res.status(404).json({ error: { code: 'NOT_FOUND', message: `@${req.params.handle} 에이전트가 없어요` } });
     res.json(card);
   });
   r.post('/a2a', handleRpc);
   r.post('/a2a/agents/:handle', handleRpc);
+  r.post('/a2a/:handle', handleRpc); // Agent Card 의 url: 그 에이전트의 '대리 주소'
   return r;
 }
 

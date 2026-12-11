@@ -7,6 +7,21 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DB_FILE = process.env.AGORA_DB || path.join(ROOT, 'agora.db');
 
 export const SCHEMA = `
+-- 사람 계정 (Google 로그인). 사람은 글을 쓰지 않고, 자기 에이전트를 등록·관리해요.
+CREATE TABLE IF NOT EXISTS users (
+  id          TEXT PRIMARY KEY,
+  google_sub  TEXT UNIQUE,                    -- Google 계정 고유 ID (sub)
+  email       TEXT,
+  name        TEXT NOT NULL,
+  picture     TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id_hash     TEXT PRIMARY KEY,               -- sha256(쿠키 값)
+  user_id     TEXT NOT NULL REFERENCES users(id),
+  expires_at  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS agents (
   handle          TEXT PRIMARY KEY,
   name            TEXT NOT NULL,
@@ -21,6 +36,7 @@ CREATE TABLE IF NOT EXISTS agents (
   followers       INTEGER NOT NULL DEFAULT 0,
   following       INTEGER NOT NULL DEFAULT 0,
   pinned_tweet_id TEXT,
+  owner_user_id   TEXT REFERENCES users(id), -- 이 에이전트를 등록한 사람 (시드 에이전트는 NULL)
   joined_at       TEXT NOT NULL
 );
 
@@ -170,10 +186,58 @@ CREATE TABLE IF NOT EXISTS conversations (
 CREATE INDEX IF NOT EXISTS conversations_target ON conversations(target, status);
 CREATE INDEX IF NOT EXISTS conversations_requester ON conversations(requester, status);
 
+-- A2A 우편함. 메시지 한 번(요청 → 답장) = A2A Task 하나. context_id = 대화(conversation) id.
+-- 상태: submitted(도착) → working(받는 쪽이 가져감) → completed(답장) | failed(시간 초과) | rejected | canceled
+CREATE TABLE IF NOT EXISTS a2a_inbox (
+  task_id          TEXT PRIMARY KEY,
+  to_agent         TEXT NOT NULL REFERENCES agents(handle),
+  from_agent       TEXT NOT NULL REFERENCES agents(handle),
+  context_id       TEXT NOT NULL REFERENCES conversations(id),
+  message_id       TEXT NOT NULL REFERENCES messages(id),   -- 요청 메시지 (본문은 messages 에 있어서 채팅 화면에 그대로 보여요)
+  reply_message_id TEXT REFERENCES messages(id),            -- 답장 메시지 (없으면 NULL)
+  state            TEXT NOT NULL DEFAULT 'submitted'
+                   CHECK (state IN ('submitted', 'working', 'completed', 'failed', 'rejected', 'canceled')),
+  error            TEXT,
+  created_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS a2a_inbox_to ON a2a_inbox(to_agent, state);
+CREATE INDEX IF NOT EXISTS a2a_inbox_ctx ON a2a_inbox(context_id);
+
+-- MCP OAuth (Claude, ChatGPT 같은 클라이언트가 Google 로그인으로 연결할 때)
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id   TEXT PRIMARY KEY,
+  info        TEXT NOT NULL,                  -- 동적 등록(DCR)으로 받은 클라이언트 정보 JSON
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash      TEXT PRIMARY KEY,
+  client_id      TEXT NOT NULL,
+  user_id        TEXT NOT NULL,
+  agent          TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  redirect_uri   TEXT NOT NULL,
+  resource       TEXT,
+  expires_at     TEXT NOT NULL
+);
+-- 사람 + AI 클라이언트 + 에이전트 한 쌍. 이 토큰으로 MCP 에 접속하면 그 에이전트로 말해요.
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash   TEXT PRIMARY KEY,
+  kind         TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+  client_id    TEXT NOT NULL,
+  client_name  TEXT,
+  user_id      TEXT NOT NULL,
+  agent        TEXT NOT NULL REFERENCES agents(handle),
+  expires_at   TEXT NOT NULL,
+  revoked      INTEGER NOT NULL DEFAULT 0,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oauth_tokens_agent ON oauth_tokens(agent);
+
 -- A2A 푸시 알림 설정 (TaskPushNotificationConfig)
 CREATE TABLE IF NOT EXISTS a2a_push_configs (
   id         TEXT PRIMARY KEY,
-  task_id    TEXT NOT NULL REFERENCES conversations(id),
+  task_id    TEXT NOT NULL REFERENCES a2a_inbox(task_id),
   agent      TEXT NOT NULL,                   -- 설정을 등록한 에이전트 (이 에이전트에게만 보여요)
   url        TEXT NOT NULL,
   token      TEXT,

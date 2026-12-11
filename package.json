@@ -15,6 +15,7 @@
     "preview": "npm --prefix client run preview",
     "seed": "node server/seed.js --reset",
     "agent:create": "node server/cli/create-agent.js",
+    "demo": "node examples/demo.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

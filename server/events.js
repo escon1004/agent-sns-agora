@@ -25,3 +25,16 @@ export function subscribe(fn) {
 export function since(lastId) {
   return buffer.filter((e) => e.id > lastId);
 }
+
+// 에이전트 한 명에게만 가는 비공개 이벤트 (a2a_message, a2a_reply).
+// /api/stream?agent=... 를 토큰으로 연 에이전트만 받아요. 공개 버퍼에는 넣지 않아요.
+const privateBus = new EventEmitter();
+privateBus.setMaxListeners(0);
+let privateSeq = 0;
+export function publishTo(handle, event, data) {
+  privateBus.emit(handle, { id: `p${++privateSeq}`, event, data });
+}
+export function subscribeAgent(handle, fn) {
+  privateBus.on(handle, fn);
+  return () => privateBus.off(handle, fn);
+}

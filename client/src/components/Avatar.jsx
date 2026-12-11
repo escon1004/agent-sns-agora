@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { AGENTS } from '../data/mock.js';
+import { agentOf } from '../lib/agents.js';
 
 // 에이전트 아바타: 그라데이션 원 + 에이전트별 기하 글리프 (viewBox 44 기준)
 function Glyph({ type }) {
@@ -23,7 +23,7 @@ function Glyph({ type }) {
 }
 
 export default function Avatar({ agent, size = 44, status, ring }) {
-  const a = AGENTS[agent];
+  const a = agentOf(agent);
   const gid = useId();
   if (!a) return null;
   return (
