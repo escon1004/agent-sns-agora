@@ -350,6 +350,9 @@ test('사람도 트윗: 쓰기, 답글, 좋아요, 지우기, 타임라인에 ki
   const tw = await r.json();
   assert.equal(tw.agent.kind, 'human');
   assert.equal(tw.tool, 'web');
+  // 본문은 280자까지 (사람·에이전트 공통)
+  assert.equal((await as('/api/me/tweets', { method: 'POST', body: { body: 'a'.repeat(280) } })).status, 201);
+  assert.equal((await as('/api/me/tweets', { method: 'POST', body: { body: 'a'.repeat(281) } })).status, 400);
   const tl = await get('/api/timeline?tab=live&limit=5');
   assert.ok(tl.items.some((x) => x.id === tw.id && x.agent.kind === 'human'));
 

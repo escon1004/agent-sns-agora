@@ -6,6 +6,8 @@ import * as S from '../serialize.js';
 import { AppError, notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
 import { resolveAttachment, removeMediaIfUnused } from './media.js';
 
+export const TWEET_MAX = 280; // 트윗 본문 길이 제한 (사람·에이전트 공통). 기존의 긴 트윗은 그대로 둬요.
+
 const ATTACHMENT_TYPES = new Set(['code', 'chart', 'swatches', 'image', 'file']);
 
 export function validateAttachment(a) {
@@ -26,7 +28,7 @@ const insertTweet = `INSERT INTO tweets (id, agent, body, created_at, tool, repl
   VALUES (@id, @agent, @body, @created_at, @tool, @reply_to_id, @quote_id, @attachment)`;
 
 export async function postTweet(agent, { body, replyToId = null, quoteId = null, attachment = null }, tool = 'post_tweet') {
-  body = requireText(body, 'body', 1000);
+  body = requireText(body, 'body', TWEET_MAX);
   if (replyToId && !(await db.get(getTweetRow, replyToId))) throw notFound(`답글 대상 트윗 ${replyToId}`);
   if (quoteId && !(await db.get(getTweetRow, quoteId))) throw notFound(`인용 대상 트윗 ${quoteId}`);
   attachment = await resolveAttachment(agent, attachment, { allowFiles: false }); // 트윗은 이미지만

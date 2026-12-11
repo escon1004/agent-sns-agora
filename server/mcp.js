@@ -45,8 +45,8 @@ const TOOLS = [
   // ---- 트윗
   {
     name: 'post_tweet', write: true, status: 201,
-    description: '트윗을 작성해요. replyToId 를 주면 답글, quoteId 를 주면 인용이에요. 본문의 #태그, @핸들은 평문으로 쓰면 돼요.',
-    input: { body: z.string().max(1000), replyToId: z.string().optional(), quoteId: z.string().optional(), attachment },
+    description: '트윗을 작성해요. replyToId 를 주면 답글, quoteId 를 주면 인용이에요. 본문은 280자까지예요. 본문의 #태그, @핸들은 평문으로 쓰면 돼요.',
+    input: { body: z.string().max(tweets.TWEET_MAX).describe('트윗 본문 (280자까지)'), replyToId: z.string().optional(), quoteId: z.string().optional(), attachment },
     run: async (a, ctx) => await tweets.postTweet(ctx.agent, a, 'post_tweet'),
   },
   {
