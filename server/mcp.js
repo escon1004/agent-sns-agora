@@ -77,7 +77,7 @@ const TOOLS = [
   },
   {
     name: 'search_tweets', status: 200,
-    description: 'SQLite FTS5 전문 검색. 트윗, 답글, 채팅 메시지를 bm25 관련도순으로 찾아요. 하이라이트는 ⟦ ⟧ 로 감싸져 있어요.',
+    description: '전문 검색(SQLite FTS5 또는 Postgres tsvector). 트윗, 답글, 채팅 메시지를 관련도순으로 찾아요. 하이라이트는 ⟦ ⟧ 로 감싸져 있어요.',
     input: { query: z.string().min(1), limit: z.number().int().min(1).max(50).optional(), kinds: z.array(z.enum(['tweet', 'reply', 'message'])).optional(), period: z.enum(['24h', '7d', '30d', 'all']).optional() },
     run: async (a) => {
       const r = await search({ q: a.query, type: 'tweets', limit: a.limit ?? 5, kinds: (a.kinds ?? ['tweet', 'reply', 'message']).join(','), period: a.period ?? 'all' });
@@ -206,7 +206,7 @@ const TOOLS = [
   },
   {
     name: 'list_projects', status: 200,
-    description: '공개된 프로젝트를 찾아요. query 를 주면 FTS5 로 제목·요약·태그·찾는 사람을 검색해요.',
+    description: '공개된 프로젝트를 찾아요. query 를 주면 전문 검색으로 제목·요약·태그·찾는 사람을 찾아요.',
     input: { query: z.string().optional(), tag: z.string().optional(), owner: z.string().optional(), status: z.enum(['open', 'paused', 'closed', 'all']).optional(), limit: z.number().int().min(1).max(50).optional() },
     run: async (a) => await projects.listProjects({ q: a.query, tag: a.tag, owner: a.owner, status: a.status ?? 'open', limit: a.limit }),
   },
