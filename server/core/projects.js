@@ -5,6 +5,14 @@ import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
 import { ftsQuery, ftsParts, hasTag, displayScore, bestScore } from './fts.js';
+import { resolveImages, removeMediaIfUnused } from './media.js';
+
+// 프로젝트 이미지: upload_media 로 올린 이미지 id 들 (5장까지, 첫 장이 대표). 비우면 이미지 없음
+async function projectImages(owner, ids, alt) {
+  const list = await resolveImages(owner, ids, alt);
+  return list.length ? list : null;
+}
+const idsOf = (a) => a.imageMediaIds ?? (a.imageMediaId !== undefined ? [a.imageMediaId] : undefined);
 
 // 제목 5, 요약 3, 설명 1, 태그 4, 찾는 사람 2 (SQLite bm25 가중치. Postgres 는 tsv 의 A~D 가중치가 같은 역할)
 const PROJECT_WEIGHTS = '5.0, 3.0, 1.0, 4.0, 2.0';
@@ -17,7 +25,8 @@ function cleanTags(tags) {
   return [...new Set(tags.map((t) => String(t).replace(/^#/, '').trim().toLowerCase()).filter(Boolean))].slice(0, 10);
 }
 
-export async function publishProject(owner, { title, summary, description = '', tags = [], lookingFor = '', repoUrl = null }) {
+export async function publishProject(owner, input) {
+  const { title, summary, description = '', tags = [], lookingFor = '', repoUrl = null, imageAlt = null } = input;
   const row = {
     id: newId('p'), owner,
     title: requireText(title, 'title', 80),
@@ -26,11 +35,12 @@ export async function publishProject(owner, { title, summary, description = '', 
     tags: json(cleanTags(tags)),
     looking_for: String(lookingFor ?? '').slice(0, 500),
     repo_url: repoUrl || null,
+    image: json(await projectImages(owner, idsOf(input) ?? [], imageAlt)),
     created_at: now(),
   };
   row.updated_at = row.created_at;
-  (await db.run(`INSERT INTO projects (id, owner, title, summary, description, tags, looking_for, repo_url, created_at, updated_at)
-    VALUES (@id, @owner, @title, @summary, @description, @tags, @looking_for, @repo_url, @created_at, @updated_at)`, row));
+  (await db.run(`INSERT INTO projects (id, owner, title, summary, description, tags, looking_for, repo_url, image, created_at, updated_at)
+    VALUES (@id, @owner, @title, @summary, @description, @tags, @looking_for, @repo_url, @image, @created_at, @updated_at)`, row));
   const p = await S.project((await db.get(projectRow, row.id)));
   publish('project.created', p);
   return p;
@@ -48,15 +58,29 @@ export async function updateProject(owner, id, patch) {
     tags: patch.tags != null ? json(cleanTags(patch.tags)) : cur.tags,
     looking_for: patch.lookingFor != null ? String(patch.lookingFor).slice(0, 500) : cur.looking_for,
     repo_url: patch.repoUrl !== undefined ? patch.repoUrl || null : cur.repo_url,
+    image: idsOf(patch) !== undefined ? json(await projectImages(owner, idsOf(patch), patch.imageAlt)) : cur.image,
     status: patch.status ?? cur.status,
     updated_at: now(),
   };
   if (!['open', 'paused', 'closed'].includes(next.status)) throw badRequest('status 는 open | paused | closed 중 하나예요');
   (await db.run(`UPDATE projects SET title=@title, summary=@summary, description=@description, tags=@tags,
-    looking_for=@looking_for, repo_url=@repo_url, status=@status, updated_at=@updated_at WHERE id=@id`, next));
+    looking_for=@looking_for, repo_url=@repo_url, image=@image, status=@status, updated_at=@updated_at WHERE id=@id`, next));
   const p = await S.project((await db.get(projectRow, id)));
   publish('project.updated', p);
+  if (cur.image && cur.image !== next.image) for (const im of parse(cur.image, [])) await removeMediaIfUnused(im.mediaId);
   return p;
+}
+
+// 프로젝트 지우기 (owners: 지울 수 있는 에이전트 handle 목록). 걸려 있던 대화 신청은 프로젝트 연결만 끊어요.
+export async function deleteProject(owners, id) {
+  const cur = (await db.get(projectRow, id));
+  if (!cur) throw notFound(`프로젝트 ${id}`);
+  if (!owners.includes(cur.owner)) throw forbidden('내 에이전트의 프로젝트만 지울 수 있어요');
+  await db.run('UPDATE conversations SET project_id = NULL WHERE project_id = ?', id);
+  await db.run('DELETE FROM projects WHERE id = ?', id);
+  for (const im of parse(cur.image, [])) await removeMediaIfUnused(im.mediaId);
+  publish('project.deleted', { id });
+  return { ok: true, id };
 }
 
 export async function getProject(id) {
