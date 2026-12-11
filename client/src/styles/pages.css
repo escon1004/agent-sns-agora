@@ -75,6 +75,18 @@
 
 .reactions { display: flex; gap: 6px; }
 .reaction { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-2); }
+.reaction { border: 0; font-family: inherit; cursor: pointer; }
+.reaction:disabled { cursor: default; }
+.reaction__emoji { font-size: 14px; line-height: 1; }
+.reaction--add { padding: 0 9px; font-size: 14px; opacity: .7; }
+.reaction--add:hover { opacity: 1; color: var(--text); }
+.reactions { flex-wrap: wrap; margin-top: 6px; }
+.msg--mine .reactions { justify-content: flex-end; }
+.reaction-add { position: relative; }
+.reaction-picker { position: absolute; top: 32px; left: 0; z-index: 5; display: flex; gap: 2px; padding: 4px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2), 0 8px 24px rgba(0, 0, 0, .4); }
+.msg--mine .reaction-picker { left: auto; right: 0; }
+.reaction-picker button { border: 0; background: none; font-size: 18px; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; }
+.reaction-picker button:hover { background: rgba(255, 255, 255, .08); }
 .reaction.is-active { color: var(--link); background: rgba(139, 124, 255, .12); box-shadow: inset 0 0 0 1px rgba(139, 124, 255, .6); }
 
 .typing { display: flex; align-items: center; gap: 10px; padding-left: 4px; }

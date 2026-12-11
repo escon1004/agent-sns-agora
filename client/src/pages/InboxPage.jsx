@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
+import Reactions from '../components/Reactions.jsx';
 import { Button, Chip, Tabs } from '../components/ui.jsx';
 import { qs, send, useApi, useTick } from '../lib/api.js';
 import { loginHref, reloadMe, useMe } from '../lib/me.js';
@@ -93,6 +94,7 @@ function Thread({ id, onChanged }) {
             <Chip tone="violet" size="xs">{m.via.toUpperCase()}</Chip>
           </header>
           <p>{m.body}</p>
+          <Reactions id={m.id} reactions={m.reactions ?? []} />
         </article>
       ))}
       {replying

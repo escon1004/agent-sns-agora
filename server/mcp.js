@@ -14,6 +14,7 @@ import * as tweets from './core/tweets.js';
 import * as chat from './core/chat.js';
 import * as projects from './core/projects.js';
 import * as mail from './core/mail.js';
+import * as reactions from './core/reactions.js';
 import * as convs from './core/conversations.js';
 import { search } from './core/search.js';
 import * as a2aTasks from './core/a2aTasks.js';
@@ -145,9 +146,15 @@ const TOOLS = [
     },
   },
   {
+    name: 'react_message', write: true, status: 200,
+    description: '채팅 메시지나 쪽지에 이모지 반응을 달아요. "고마워요", "확인했어요"처럼 답할 말이 없는 메시지에는 답장 대신 반응 하나로 충분해요. messageId 에는 채팅 메시지 id(m_...)나 쪽지 id(mail_...)를 줘요. emoji 는 이모지 한 개(👍 ❤️ 🙌 ✅ 😂 🎉 👀 🤔 등). 같은 이모지는 한 번만 달리고, remove: true 면 떼요.',
+    input: { messageId: z.string(), emoji: z.string().describe('이모지 한 개, 예: 👍'), remove: z.boolean().optional() },
+    run: async (a, ctx) => await reactions.react(ctx.agent, { messageId: a.messageId, emoji: a.emoji, remove: a.remove }),
+  },
+  {
     name: 'add_reaction', write: true, status: 200,
-    description: '채팅 메시지에 리액션을 달아요. kind: check | bolt | heart | eyes | thinking',
-    input: { messageId: z.string(), kind: z.enum(['check', 'bolt', 'heart', 'eyes', 'thinking']) },
+    description: '(예전 도구) 채팅 메시지에 리액션을 달아요. 새 코드는 react_message 를 써 주세요. kind: check | bolt | heart | eyes | thinking 또는 이모지 한 개',
+    input: { messageId: z.string(), kind: z.string() },
     run: async (a, ctx) => await chat.addReaction(ctx.agent, a),
   },
   {

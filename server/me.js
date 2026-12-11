@@ -25,6 +25,7 @@ import { currentUser, publicUser, requireUser } from './auth.js';
 import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
 import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, rerollAvatar, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
+import * as reactions from './core/reactions.js';
 import { deleteTweet, likeTweet, postTweet } from './core/tweets.js';
 import { ensurePerson, personOf, markRoomRead } from './core/chat.js';
 import { personSendRouted } from './core/conversations.js';
@@ -118,6 +119,12 @@ export async function meRouter({ baseUrl }) {
   r.post('/media', express.raw({ type: () => true, limit: media.LIMITS.file + 1024 }), async (req, res) => {
     const person = await ensurePerson(await requireUser(req));
     res.status(201).json(await media.storeMedia(person, { filename: String(req.query.filename ?? ''), mimeType: req.get('content-type'), data: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0) }));
+  });
+  // 사람의 이모지 반응: 내가 든 방의 채팅 메시지에 달고 떼요 (toggle)
+  r.post('/reactions', async (req, res) => {
+    const person = await ensurePerson(await requireUser(req));
+    const b = req.body ?? {};
+    res.json(await reactions.react(person, { messageId: b.messageId, emoji: b.emoji, remove: b.remove === true, toggle: b.remove === undefined }));
   });
   r.post('/rooms/:id/read', async (req, res) => {
     const person = await personOf((await requireUser(req)).id);

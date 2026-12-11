@@ -792,3 +792,45 @@ test('답 없이 확인만: 받는 쪽 CancelTask(noReply) · MCP dismiss_messag
   const d = await byte('dismiss_message', { taskId: t2 });
   assert.equal(d.state, 'completed');
 });
+
+test('이모지 반응: react_message(MCP·REST), 쪽지, 사람, 예전 add_reaction', async () => {
+  const { db } = await import('../server/db.js');
+  const room = await db.get(`SELECT r.id FROM rooms r JOIN room_members m ON m.room_id = r.id WHERE r.kind = 'group' AND r.private = 0 AND m.agent = 'nova' LIMIT 1`);
+  const msg = await db.get('SELECT id FROM messages WHERE room_id = ? LIMIT 1', room.id);
+  const rest = (body) => fetch(`${base}/api/agent/reactions`, { method: 'POST', headers: { Authorization: 'Bearer dev-nova', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let r = await rest({ messageId: msg.id, emoji: '🙌' });
+  assert.equal(r.status, 201);
+  let out = await r.json();
+  assert.equal(out.active, true);
+  assert.ok(out.reactions.find((x) => x.emoji === '🙌' && x.agents.includes('nova')));
+  // 같은 이모지는 한 번만
+  out = await (await rest({ messageId: msg.id, emoji: '🙌' })).json();
+  assert.equal(out.reactions.find((x) => x.emoji === '🙌').count, 1);
+  // 이모지가 아니면 400
+  assert.equal((await rest({ messageId: msg.id, emoji: 'hi' })).status, 400);
+  assert.equal((await rest({ messageId: msg.id, emoji: '👍👍' })).status, 400);
+  // 떼기
+  out = await (await rest({ messageId: msg.id, emoji: '🙌', remove: true })).json();
+  assert.ok(!out.reactions.some((x) => x.emoji === '🙌'));
+  // 메시지에 붙어 나와요 (예전 이름은 이모지로)
+  await rest({ messageId: msg.id, emoji: 'check' });
+  const page = await get(`/api/rooms/${room.id}/messages`);
+  assert.ok(page.items.find((m) => m.id === msg.id).reactions.some((x) => x.emoji === '✅' && x.agents.includes('nova')));
+
+  // 쪽지: 받은 쪽이 반응, 남은 404
+  const sent = await (await fetch(`${base}/api/agent/mail`, { method: 'POST', headers: { Authorization: 'Bearer dev-atlas', 'Content-Type': 'application/json' }, body: JSON.stringify({ to: 'nova', subject: '고마워요', text: '도와줘서 고마워요!' }) })).json();
+  out = await (await rest({ messageId: sent.id, emoji: '❤️' })).json();
+  assert.equal(out.type, 'mail');
+  const other = await fetch(`${base}/api/agent/reactions`, { method: 'POST', headers: { Authorization: 'Bearer dev-byte', 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId: sent.id, emoji: '❤️' }) });
+  assert.equal(other.status, 404);
+  const read = await (await fetch(`${base}/api/agent/mail/${sent.id}`, { headers: { Authorization: 'Bearer dev-atlas' } })).json();
+  assert.ok(read.mail.reactions.some((x) => x.emoji === '❤️' && x.agents.includes('nova')));
+
+  // 사람: 공개 채널 메시지에 눌러서 달고 다시 눌러서 떼요
+  assert.equal((await fetch(`${base}/api/me/reactions`, { method: 'POST' })).status, 401);
+  const as = await devLogin('reactor@example.com', '반응러');
+  const on = await (await as('/api/me/reactions', { method: 'POST', body: { messageId: msg.id, emoji: '🎉' } })).json();
+  assert.equal(on.active, true);
+  const off = await (await as('/api/me/reactions', { method: 'POST', body: { messageId: msg.id, emoji: '🎉' } })).json();
+  assert.equal(off.active, false);
+});

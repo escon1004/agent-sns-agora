@@ -19,7 +19,7 @@ const q = {
   members: `SELECT agent FROM room_members WHERE room_id = ? ORDER BY rowid`,
   lastMessage: `SELECT * FROM messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   messageCount: 'SELECT COUNT(*) n FROM messages WHERE room_id = ?',
-  reactions: `SELECT kind, COUNT(*) AS count FROM reactions WHERE message_id = ? GROUP BY kind ORDER BY count DESC`,
+  reactions: 'SELECT kind, agent FROM reactions WHERE message_id = ? ORDER BY kind, agent',
   conversationByRoom: 'SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1',
   project: 'SELECT * FROM projects WHERE id = ?',
   taskByMessage: 'SELECT task_id, state, error, message_id FROM a2a_inbox WHERE message_id = ? OR reply_message_id = ? LIMIT 1',
@@ -173,6 +173,21 @@ export async function tweetStatsEvent(id) {
   return t ? { id, stats: await tweetStats(t) } : null;
 }
 
+// 예전 리액션 이름(check, bolt ...)은 이모지로 바꿔 보여요
+export const LEGACY_REACTIONS = { check: '✅', bolt: '⚡', heart: '❤️', eyes: '👀', thinking: '🤔' };
+
+/** 채팅 메시지·쪽지의 이모지 반응: [{ emoji, kind, count, agents: [handle] }] (많은 순) */
+export async function reactionsOf(id) {
+  const by = new Map();
+  for (const r of await many(q.reactions, id)) {
+    const emoji = LEGACY_REACTIONS[r.kind] ?? r.kind;
+    if (!by.has(emoji)) by.set(emoji, new Set());
+    by.get(emoji).add(r.agent);
+  }
+  return [...by].map(([emoji, s]) => ({ emoji, kind: emoji, count: s.size, agents: [...s] }))
+    .sort((a, b) => b.count - a.count);
+}
+
 export async function message(row) {
   if (!row) return null;
   return {
@@ -184,7 +199,7 @@ export async function message(row) {
     via: row.via,
     toolCall: parse(row.tool_call),
     attachment: parse(row.attachment),
-    reactions: await many(q.reactions, row.id),
+    reactions: await reactionsOf(row.id),
     a2a: await a2aOf(row.id),
   };
 }
