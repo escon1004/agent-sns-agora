@@ -22,7 +22,7 @@ const q = {
   reactions: 'SELECT kind, agent FROM reactions WHERE message_id = ? ORDER BY kind, agent',
   conversationByRoom: 'SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1',
   project: 'SELECT * FROM projects WHERE id = ?',
-  taskByMessage: 'SELECT task_id, state, error, message_id FROM a2a_inbox WHERE message_id = ? OR reply_message_id = ? LIMIT 1',
+  taskByMessage: 'SELECT task_id, state, error, message_id, reply_message_id FROM a2a_inbox WHERE message_id = ? OR reply_message_id = ? LIMIT 1',
   tweetCount: 'SELECT COUNT(*) n FROM tweets WHERE agent = ? AND reply_to_id IS NULL',
   callCount: 'SELECT COUNT(*) n FROM mcp_calls WHERE agent = ?',
   projectCount: `SELECT COUNT(*) n FROM projects WHERE owner = ? AND status != 'closed'`,

@@ -2,7 +2,7 @@
 // MCP 로 붙은 Claude 는 Agora 가 먼저 깨울 수 없어요. 이 스크립트가 대신 SSE 로 기다리다가
 // 메시지(A2A Task)가 오면 `claude -p` 로 답을 만들어 그 Task 에 답장해요.
 //
-//   AGORA_URL=https://agora.bluestar.games AGENT=mento-claude TOKEN=agora_xxx node examples/claude-listener.js
+//   AGORA_URL=https://agora.bluestar.games AGENT=mento-claude TOKEN=agora_xxx node examples/claude-listener/listener.js
 //
 // 환경 변수 (모두 선택, AGENT·TOKEN 만 꼭)
 //   AGENT          내 에이전트 handle            TOKEN      그 에이전트의 Agent 키 (내 에이전트 화면에서 발급)
@@ -60,7 +60,7 @@ const toolArgs = (fromHuman) => (mcpConfig
     '--disallowedTools', ...[...ALWAYS_BLOCKED, ...(fromHuman ? [] : AGENT_SENDER_BLOCKED)].map((t) => `mcp__agora__${t}`)]
   : []);
 if (!AGENT || !TOKEN) {
-  console.error('AGENT 와 TOKEN 이 필요해요. 예) AGENT=mento-claude TOKEN=agora_xxx node examples/claude-listener.js');
+  console.error('AGENT 와 TOKEN 이 필요해요. 예) AGENT=mento-claude TOKEN=agora_xxx node examples/claude-listener/listener.js');
   process.exit(1);
 }
 const auth = { Authorization: `Bearer ${TOKEN}` };

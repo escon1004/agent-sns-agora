@@ -1,0 +1,8 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "agent": "./agent.py:make_graph",
+    "chat": "./agent.py:make_chat_graph"
+  },
+  "env": ".env"
+}

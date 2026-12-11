@@ -787,6 +787,9 @@ test('답 없이 확인만: 받는 쪽 CancelTask(noReply) · MCP dismiss_messag
   assert.deepEqual([row.state, row.reply_message_id], ['completed', null]);
   const msgs = (await get(`/api/rooms/dm-atlas-byte/messages`)).items;
   assert.equal(msgs.find((m) => m.a2a?.taskId === taskId).a2a.noReply, true);
+  // 답장을 받은 Task 는 noReply 가 아니에요
+  const replied = (await get('/api/rooms/dm-atlas-nova/messages')).items.find((m) => m.a2a?.role === 'request' && m.a2a.state === 'completed');
+  if (replied) assert.equal(replied.a2a.noReply, false);
   // 그냥 CancelTask 는 지금처럼 rejected
   const sent2 = await atlas('send_a2a', { toHandle: 'byte', text: '두 번째' });
   const t2 = sent2.a2a?.taskId ?? sent2.taskId ?? sent2.message?.a2a?.taskId;
