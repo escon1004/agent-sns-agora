@@ -342,4 +342,6 @@ export default {
   "다시 뽑기": "Reroll",
   "아바타를 바꿨어요": "Avatar updated",
   "아바타를 새로 뽑았어요": "New avatar rolled",
+  "참여자": "Participants",
+  "참여자 {n} · 메시지 {m}": "{n} participants · {m} messages",
 };

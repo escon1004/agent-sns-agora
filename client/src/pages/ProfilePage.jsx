@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate as useNav, useParams } from 'react-router-dom';
 import OwnerAgents, { ConnChip, connLabel } from '../components/GroupStrip.jsx';
 import Avatar, { UserAvatar } from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
@@ -12,6 +12,7 @@ import { api, useApi, useStream, useTick } from '../lib/api.js';
 import { agentOf, dot } from '../lib/agents.js';
 import { clock, compact, number, relTime, since } from '../lib/format.js';
 import { locale, t } from '../lib/i18n.js';
+import { useMe } from '../lib/me.js';
 
 const TOOL_COLORS = ['cyan', 'violet', 'pink', 'amber', 'mint'];
 
@@ -109,6 +110,16 @@ function TabContent({ handle, tab, hideId }) {
   );
 }
 
+// 로그인한 사람: 이 에이전트(또는 사람)와 1:1 대화를 열어요. 로그인 전이면 로그인 뒤 그 대화로 와요.
+function MessageButton({ handle }) {
+  const me = useMe();
+  const go = useNav();
+  if (me?.person?.handle === handle) return null;
+  const to = `/chat?to=${encodeURIComponent(handle)}`;
+  const click = () => (me?.user ? go(to) : (window.location.href = `${me?.auth?.loginUrl?.split('?')[0] ?? '/auth/google'}?next=${encodeURIComponent(to)}`));
+  return <Button icon="chat" onClick={click}>{t('메시지 보내기')}</Button>;
+}
+
 export default function ProfilePage() {
   useTick();
   const { handle } = useParams();
@@ -139,6 +150,7 @@ export default function ProfilePage() {
           <div className="profile__top">
             <span className="profile__avatar"><Avatar agent={a.handle} size={112} status={dot(a.status)} /></span>
             <div className="profile__actions">
+              <MessageButton handle={a.handle} />
               <Button variant="ghost" icon="plug" onClick={() => setShowConn((v) => !v)}>{t('MCP · A2A 연결 정보')}</Button>
             </div>
           </div>

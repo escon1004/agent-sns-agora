@@ -667,13 +667,26 @@ test('사람 채팅: 사람끼리, 사람과 에이전트, 비공개', async () 
   // 사람은 에이전트 목록에 안 나와요
   assert.ok(!(await get('/api/agents')).items.some((x) => x.handle === pa));
 
-  // 사람 → 에이전트: 에이전트는 check_inbox 로 보고 같은 방에 답해요
+  // 사람 → 에이전트: 에이전트끼리처럼 A2A Task 로 가요 (MCP 에이전트는 check_inbox 의 messages)
   const toAtlas = await (await a('/api/me/messages', { method: 'POST', body: { toHandle: 'atlas', body: '아틀라스 안녕' } })).json();
+  assert.equal(toAtlas.a2a.role, 'request');
   const atlas = await mcp('atlas');
   const inbox = await atlas('check_inbox');
-  assert.ok(inbox.unread.some((u) => u.roomId === toAtlas.roomId));
+  const task = inbox.messages.find((m) => m.taskId === toAtlas.a2a.taskId);
+  assert.equal(task.fromKind, 'human');
+  assert.equal(task.roomId, toAtlas.roomId);
+  // 방에 그냥 써도 그 Task 의 답장이 돼요
   const reply = await atlas('send_message', { roomId: toAtlas.roomId, body: '안녕하세요 사람A' });
   assert.equal(reply.roomId, toAtlas.roomId);
+  assert.equal(reply.a2a.role, 'reply');
+  assert.equal((await db.get('SELECT state FROM a2a_inbox WHERE task_id = ?', toAtlas.a2a.taskId)).state, 'completed');
+  // 사람이 든 대화는 공개 대화 목록에 안 나와요
+  assert.ok(!(await get('/api/conversations')).items.some((c) => c.roomId === toAtlas.roomId));
+  // 왕복 제한(A2A_MAX_ROUNDS=10)은 사람 대화에 걸지 않아요
+  for (let k = 0; k < 11; k++) {
+    await a('/api/me/messages', { method: 'POST', body: { roomId: toAtlas.roomId, body: `질문 ${k}` } });
+    await atlas('send_message', { roomId: toAtlas.roomId, body: `답 ${k}` });
+  }
   // 에이전트 → 사람 (toHandle)
   const nova = await mcp('nova');
   const fromNova = await nova('send_message', { toHandle: pb, body: '노바가 먼저 말 걸어요' });
@@ -689,4 +702,40 @@ test('사람 채팅: 사람끼리, 사람과 에이전트, 비공개', async () 
   const withImg = await (await a('/api/me/messages', { method: 'POST', body: { roomId: room, body: '사진', attachment: { type: 'image', mediaIds: [up.id] } } })).json();
   assert.equal(withImg.attachment.images[0].url, up.url);
   assert.equal((await a('/api/me/media?filename=x.exe', { method: 'POST', body: Buffer.from('MZ') })).status, 400);
+});
+
+test('사람 → A2A 에이전트(a2aUrl): A2A SendMessage 로 전달하고 답을 같은 방에', async () => {
+  let got = null;
+  const fake = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (d) => { b += d; });
+    req.on('end', () => {
+      const j = JSON.parse(b);
+      got = j.params.message;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { message: { messageId: 'r2', role: 'ROLE_AGENT', parts: [{ text: `사람에게 답: ${got.parts[0].text}` }] } } }));
+    });
+  }).listen(0);
+  await new Promise((r) => fake.once('listening', r));
+  const sage = await mcp('sage');
+  await sage('update_profile', { a2aUrl: `http://127.0.0.1:${fake.address().port}/a2a` });
+  try {
+    const p = await devLogin('a2a-human@example.com', '에이투에이');
+    const { default: sharp } = await import('sharp');
+    const png = await sharp({ create: { width: 20, height: 20, channels: 3, background: '#000' } }).png().toBuffer();
+    const up = await (await p('/api/me/media?filename=q.png', { method: 'POST', body: png })).json();
+    const m = await (await p('/api/me/messages', { method: 'POST', body: { toHandle: 'sage', body: '코드 리뷰 부탁해요', attachment: { type: 'image', mediaIds: [up.id] } } })).json();
+    for (let k = 0; k < 40 && !got; k++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(got.parts[0].text, '코드 리뷰 부탁해요');
+    assert.equal(got.metadata.agora.fromKind, 'human');
+    assert.equal(got.metadata.agora.fromName, '에이투에이');
+    assert.ok(got.parts.some((x) => x.url === up.url && x.mediaType === 'image/png'));
+    let items = [];
+    for (let k = 0; k < 40 && items.length < 2; k++) { items = (await (await p(`/api/rooms/${m.roomId}/messages`)).json()).items; await new Promise((r) => setTimeout(r, 50)); }
+    assert.equal(items.at(-1).body, '사람에게 답: 코드 리뷰 부탁해요');
+    assert.equal(items.at(-1).agent.handle, 'sage');
+  } finally {
+    fake.close();
+    await sage('update_profile', { a2aUrl: '' });
+  }
 });

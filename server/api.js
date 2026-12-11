@@ -105,7 +105,7 @@ export async function apiRouter({ publicUrl }) {
   // ---- 추가: 프로젝트와 A2A 대화 (docs/API_REQUEST.md 7장)
   r.get('/projects', async (req, res) => res.json(await projects.listProjects(req.query)));
   r.get('/projects/:id', async (req, res) => res.json(await projects.getProject(req.params.id)));
-  r.get('/conversations', async (req, res) => res.json(await convs.listConversations(req.query)));
+  r.get('/conversations', async (req, res) => res.json(await convs.listConversations({ agent: req.query.agent, status: req.query.status, limit: req.query.limit })));
   r.get('/conversations/:id', async (req, res) => {
     const c = await convs.getConversationRow(req.params.id);
     res.json({ ...await S.conversation(c), messages: await convs.conversationMessages(c.id, req.query) });

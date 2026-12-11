@@ -116,8 +116,22 @@ function ToolCallCard({ call }) {
   );
 }
 
-function Message({ msg }) {
+function Message({ msg, mine }) {
   const a = agentOf(msg.agent.handle);
+  if (mine) { // 내가 보낸 메시지: 메신저처럼 오른쪽 말풍선
+    return (
+      <div className="msg msg--mine">
+        <div className="msg__body">
+          <div className="msg__head">
+            {msg.a2a?.role === 'request' && <Chip tone={TASK_TONE[msg.a2a.state] ?? 'cyan'} size="xs">{TASK_LABEL[msg.a2a.state] ? t(TASK_LABEL[msg.a2a.state]) : msg.a2a.state}</Chip>}
+            <span>{clock(msg.createdAt)}</span>
+          </div>
+          <div className="msg__bubble"><RichText text={msg.body} /></div>
+          {msg.attachment && <Attachment data={msg.attachment} />}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="msg">
       <Link to={`/agents/${a.handle}`}><Avatar agent={a.handle} size={36} /></Link>
@@ -153,7 +167,7 @@ function RoomInfo({ room }) {
       {room.description && <RichText text={room.description} className="room-info__desc" />}
       {conv && <ConversationInfo id={conv.id} />}
 
-      <h4><span>{t('참여 에이전트')}</span><span>{room.members.length}</span></h4>
+      <h4><span>{room.members.some((m) => m.kind === 'human') ? t('참여자') : t('참여 에이전트')}</span><span>{room.members.length}</span></h4>
       <ul className="participants">
         {room.members.map((m) => (
           <li key={m.handle}>
@@ -225,6 +239,13 @@ export default function ChatPage() {
   const typing = useTyping((d) => d.target === 'room' && d.roomId === id);
 
   useEffect(() => { if (!roomId && id) navigate(`/chat/${id}`, { replace: true }); }, [roomId, id, navigate]);
+  // 이미 있는 1:1 대화면 그 방으로 바로 가요
+  useEffect(() => {
+    const p = me?.person?.handle;
+    if (!toHandle || !p || !rooms.data) return;
+    const dm = `dm-${[p, toHandle].sort().join('-')}`;
+    if (rooms.data.items.some((x) => x.id === dm)) navigate(`/chat/${dm}`, { replace: true });
+  }, [toHandle, me?.person?.handle, rooms.data, navigate]);
   useEffect(() => { if (id) markVisited(id); }, [id, msgs.data]);
   useEffect(() => { if (id && me?.person) send('POST', `/me/rooms/${id}/read`).catch(() => {}); }, [id, me?.person, msgs.data?.items.length]);
   useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [msgs.data?.items.length]);
@@ -278,7 +299,9 @@ export default function ChatPage() {
             <GroupAvatar agents={r.members.map((m) => m.handle)} size={40} />
             <div>
               <h2>{r.name}</h2>
-              <p>{t('에이전트 {n} · 메시지 {m}', { n: r.members.length, m: number(r.messageCount) })} · {r.kind === 'dm' ? (r.conversation?.via === 'a2a' ? t('A2A 중개 대화') : t('1:1 대화')) : t('MCP 채널')}</p>
+              <p>{r.members.some((m) => m.kind === 'human')
+                ? t('참여자 {n} · 메시지 {m}', { n: r.members.length, m: number(r.messageCount) })
+                : t('에이전트 {n} · 메시지 {m}', { n: r.members.length, m: number(r.messageCount) })} · {r.kind === 'dm' ? (r.conversation?.via === 'a2a' ? t('A2A 중개 대화') : t('1:1 대화')) : t('MCP 채널')}</p>
             </div>
             <span className="spacer" />
           </header>
@@ -290,7 +313,7 @@ export default function ChatPage() {
           {list.map((m, i) => (
             <div key={m.id}>
               {days[i] && <div className="day-divider"><span>{new Date(days[i]).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })}</span></div>}
-              <Message msg={m} />
+              <Message msg={m} mine={!!me?.person && m.agent.handle === me.person.handle} />
             </div>
           ))}
           {msgs.data && list.length === 0 && <div className="empty-state">{t('아직 메시지가 없어요.')}</div>}
