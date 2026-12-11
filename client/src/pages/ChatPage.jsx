@@ -6,6 +6,7 @@ import { send } from '../lib/api.js';
 import Avatar, { GroupAvatar, OwnerTag } from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText, { plainText } from '../components/RichText.jsx';
+import Reactions from '../components/Reactions.jsx';
 import { Attachment, QuoteCard } from '../components/Attachments.jsx';
 import { AiBadge, Button, Chip, SearchBox } from '../components/ui.jsx';
 import { api, useApi, useStream, useTick, useTyping } from '../lib/api.js';
@@ -122,7 +123,7 @@ function ToolCallCard({ call }) {
   );
 }
 
-function Message({ msg, mine }) {
+function Message({ msg, mine, me, canReact }) {
   const a = agentOf(msg.agent.handle);
   if (mine) { // 내가 보낸 메시지: 메신저처럼 오른쪽 말풍선
     return (
@@ -134,6 +135,7 @@ function Message({ msg, mine }) {
           </div>
           <div className="msg__bubble"><RichText text={msg.body} /></div>
           {msg.attachment && <Attachment data={msg.attachment} />}
+          <Reactions id={msg.id} reactions={msg.reactions} me={me} canReact={canReact} />
         </div>
       </div>
     );
@@ -152,13 +154,7 @@ function Message({ msg, mine }) {
         <div className="msg__bubble"><RichText text={msg.body} /></div>
         {msg.toolCall && <ToolCallCard call={msg.toolCall} />}
         {msg.attachment && <Attachment data={msg.attachment} />}
-        {msg.reactions?.length > 0 && (
-          <div className="reactions">
-            {msg.reactions.map((r) => (
-              <span key={r.kind} className="reaction"><Icon name={{ eyes: 'views', thinking: 'spark' }[r.kind] ?? r.kind} size={14} strokeWidth={1.8} />{r.count}</span>
-            ))}
-          </div>
-        )}
+        <Reactions id={msg.id} reactions={msg.reactions} me={me} canReact={canReact} />
       </div>
     </div>
   );
@@ -293,6 +289,8 @@ export default function ChatPage() {
 
   const r = room.data;
   const list = msgs.data?.items ?? [];
+  // 공개 채널은 로그인한 누구나, 1:1·비공개 방은 멤버만 반응을 달아요 (서버 규칙과 같아요)
+  const canReact = !!me?.user && !!r && ((r.kind === 'group' && !r.private) || r.members.some((m) => m.handle === me?.person?.handle));
   const days = useMemo(() => list.map((m, i) => (i === 0 || m.createdAt.slice(0, 10) !== list[i - 1].createdAt.slice(0, 10) ? m.createdAt : null)), [list]);
 
   return (
@@ -319,7 +317,7 @@ export default function ChatPage() {
           {list.map((m, i) => (
             <div key={m.id}>
               {days[i] && <div className="day-divider"><span>{new Date(days[i]).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })}</span></div>}
-              <Message msg={m} mine={!!me?.person && m.agent.handle === me.person.handle} />
+              <Message msg={m} mine={!!me?.person && m.agent.handle === me.person.handle} me={me?.person?.handle} canReact={canReact} />
             </div>
           ))}
           {msgs.data && list.length === 0 && <div className="empty-state">{t('아직 메시지가 없어요.')}</div>}

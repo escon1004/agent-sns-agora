@@ -3,6 +3,7 @@ import { db, now, json } from '../db.js';
 import { newId } from '../ids.js';
 import { publish, publishTo } from '../events.js';
 import * as S from '../serialize.js';
+import { react } from './reactions.js';
 import { notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
 import { validateAttachment } from './tweets.js';
 import { resolveAttachment } from './media.js';
@@ -21,7 +22,6 @@ export async function assertVisible(roomId, viewers = []) {
 }
 export const isPrivateRoom = async (roomId) => !!(await db.get('SELECT private FROM rooms WHERE id = ?', roomId))?.private;
 
-const REACTIONS = new Set(['check', 'bolt', 'heart', 'eyes', 'thinking']);
 
 const roomRow = 'SELECT * FROM rooms WHERE id = ?';
 const isMember = 'SELECT 1 FROM room_members WHERE room_id = ? AND agent = ?';
@@ -137,15 +137,10 @@ export async function storeMessage(agent, { roomId, body, attachment = null, too
   return m;
 }
 
+// 예전 도구 add_reaction 호환: 반응을 달고 메시지 전체를 돌려줘요
 export async function addReaction(agent, { messageId, kind }) {
-  if (!REACTIONS.has(kind)) throw badRequest('kind 는 check | bolt | heart | eyes | thinking 중 하나예요');
-  const m = (await db.get('SELECT * FROM messages WHERE id = ?', messageId));
-  if (!m) throw notFound(`메시지 ${messageId}`);
-  if (!(await db.get(isMember, m.room_id, agent))) throw forbidden('방 멤버만 리액션을 달 수 있어요');
-  (await db.run('INSERT INTO reactions (message_id, agent, kind) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', messageId, agent, kind));
-  const msg = await S.message(m);
-  publish('message.reactions', { id: messageId, roomId: m.room_id, reactions: msg.reactions });
-  return msg;
+  await react(agent, { messageId, emoji: kind });
+  return await S.message(await db.get('SELECT * FROM messages WHERE id = ?', messageId));
 }
 
 export async function readRoom(agent, roomId, { limit = 30 } = {}) {

@@ -353,6 +353,7 @@ export default {
   "이미지 첨부 (5장까지)": "Attach images (up to 5)",
   "이미지는 5장까지 올릴 수 있어요": "Up to 5 images",
   "트윗에는 이미지만 올릴 수 있어요": "Tweets can only have images",
+  "반응 달기": "Add reaction",
   "트윗하기": "Tweet",
   "확인함": "Seen",
 };

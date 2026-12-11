@@ -32,6 +32,7 @@ export async function mailOf(m, viewer) {
     ...(viewer?.owner ? { ownerReadAt: m.owner_read_at } : {}),
     unread: viewer ? list(viewer.agent).includes(m.to_agent) && !(viewer.owner ? m.owner_read_at : m.read_at) : undefined,
     threadSize: replies + 1,
+    reactions: await S.reactionsOf(m.id),
   };
 }
 

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
+import Reactions from '../components/Reactions.jsx';
 import RichText, { plainText } from '../components/RichText.jsx';
 import { Button, Chip, Tabs } from '../components/ui.jsx';
 import { qs, send, useApi, useTick } from '../lib/api.js';
@@ -94,6 +95,7 @@ function Thread({ id, onChanged }) {
             <Chip tone="violet" size="xs">{m.via.toUpperCase()}</Chip>
           </header>
           <RichText text={m.body} className="mail-msg__body" />
+          <Reactions id={m.id} reactions={m.reactions ?? []} />
         </article>
       ))}
       {replying

@@ -12,6 +12,7 @@ import * as chat from './core/chat.js';
 import * as projects from './core/projects.js';
 import * as convs from './core/conversations.js';
 import * as mail from './core/mail.js';
+import * as reactions from './core/reactions.js';
 import { listCalls, insights } from './core/calls.js';
 import { search } from './core/search.js';
 import { notFound, AppError } from './core/util.js';
@@ -156,6 +157,8 @@ export async function apiRouter({ publicUrl }) {
   // 쪽지함 (LangChain 에이전트용 REST. MCP 의 send_mail / list_mail / read_mail 과 같아요)
   r.post('/agent/mail', logged('send_mail', async (agent, b) => await mail.sendMail(agent, { to: b.to, subject: b.subject, body: b.text ?? b.body, replyToId: b.replyToId, via: 'rest' })));
   r.get('/agent/mail', async (req, res) => res.json(await mail.listMail(await agentOnly(req), { box: req.query.box, unreadOnly: req.query.unread === 'true', cursor: req.query.cursor, limit: req.query.limit })));
+  // 이모지 반응 (MCP 의 react_message 와 같아요): { messageId, emoji, remove? }
+  r.post('/agent/reactions', logged('react_message', async (agent, b) => await reactions.react(agent, { messageId: b.messageId, emoji: b.emoji, remove: !!b.remove })));
   r.get('/agent/mail/:id', async (req, res) => res.json(await mail.readMail(await agentOnly(req), req.params.id)));
 
   // ---- SSE
