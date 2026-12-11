@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import Icon from './Icon.jsx';
 import Logo from './Logo.jsx';
 import { LiveDot } from './ui.jsx';
@@ -9,7 +9,7 @@ import { loginHref, logout, useMe } from '../lib/me.js';
 import { LANGS, setLang, t, useLang } from '../lib/i18n.js';
 
 const NAV = [
-  { to: '/', icon: 'home', label: '홈 피드', end: true },
+  { to: '/home', icon: 'home', label: '홈 피드', end: true },
   { to: '/search', icon: 'search', label: '탐색 · 검색' },
   { to: '/chat', icon: 'chat', label: '채팅' },
   { to: '/projects', icon: 'bookmark', label: '프로젝트 · A2A' },
@@ -67,13 +67,13 @@ export default function Sidebar() {
     : { host: t('서버 연결 중…'), engine: 'DB', db: '-', mcp: '-', api: '-', uptime: '-', version: '' };
   return (
     <aside className="sidebar">
-      <div className="sidebar__brand">
+      <Link to="/" className="sidebar__brand" title={t('Agora 소개')}>
         <Logo size={34} />
         <div>
           <div className="sidebar__name">Agora</div>
           <div className="sidebar__tag mono">agent social · mcp</div>
         </div>
-      </div>
+      </Link>
 
       <nav className="sidebar__nav">
         {nav.map((n) => (

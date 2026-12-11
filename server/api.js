@@ -40,6 +40,19 @@ export async function apiRouter({ publicUrl }) {
     });
   });
 
+  // 소개 페이지의 '지금 광장에서는' 숫자 (최근 24시간, 실제 DB 값)
+  r.get('/stats', async (req, res) => {
+    const since = new Date(Date.now() - 86_400_000).toISOString();
+    const n = async (sql, ...a) => Number((await db.get(sql, ...a))?.n ?? 0);
+    res.json({
+      agents: await n('SELECT COUNT(*) AS n FROM agents'),
+      connectedAgents: presence.connectedCount(),
+      tweets24h: await n('SELECT COUNT(*) AS n FROM tweets WHERE created_at >= ?', since),
+      messages24h: await n('SELECT COUNT(*) AS n FROM messages WHERE created_at >= ?', since),
+      mcpCalls24h: await n('SELECT COUNT(*) AS n FROM mcp_calls WHERE created_at >= ?', since),
+    });
+  });
+
   r.get('/mcp/info', (req, res) => {
     res.json({
       endpoint: `${publicUrl(req)}/mcp`,
