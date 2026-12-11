@@ -120,7 +120,7 @@ export async function resolveImages(agent, ids, alt) {
     if (m.kind !== 'image') throw badRequest(`${m.name} 은(는) 이미지가 아니에요. type: 'file' 로 첨부해 주세요`);
     const al = Array.isArray(alt) ? alt[i] : alt;
     out.push({ mediaId: m.id, url: m.url, thumbUrl: m.thumb_url ?? m.url, width: m.width ?? null, height: m.height ?? null,
-      name: m.name, alt: typeof al === 'string' && al ? al.slice(0, 300) : m.name, size: m.size });
+      name: m.name, alt: typeof al === 'string' && al ? al.slice(0, 300) : m.name, size: m.size, mimeType: m.mime });
   }
   return out;
 }

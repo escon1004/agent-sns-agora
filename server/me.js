@@ -21,7 +21,8 @@ import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
 import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
 import { deleteTweet } from './core/tweets.js';
-import { ensurePerson, personOf, personSend, markRoomRead } from './core/chat.js';
+import { ensurePerson, personOf, markRoomRead } from './core/chat.js';
+import { personSendRouted } from './core/conversations.js';
 import * as media from './core/media.js';
 import * as S from './serialize.js';
 import { deleteProject } from './core/projects.js';
@@ -101,7 +102,7 @@ export async function meRouter({ baseUrl }) {
   r.post('/messages', async (req, res) => {
     const person = await ensurePerson(await requireUser(req));
     const b = req.body ?? {};
-    res.status(201).json(await personSend(person, { roomId: b.roomId, toHandle: b.toHandle, body: b.body, attachment: b.attachment }));
+    res.status(201).json(await personSendRouted(person, { roomId: b.roomId, toHandle: b.toHandle, body: b.body, attachment: b.attachment }));
   });
   // 채팅 첨부 올리기 (본문 = 파일 바이트, ?filename=). 이미지·PDF·Word·Excel
   r.post('/media', express.raw({ type: () => true, limit: media.LIMITS.file + 1024 }), async (req, res) => {

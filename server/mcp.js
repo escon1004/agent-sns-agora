@@ -122,9 +122,9 @@ const TOOLS = [
     run: async (a, ctx) => {
       const toolCall = ctx.consumeRead();
       if (a.conversationId) return await convs.say(ctx.agent, a.conversationId, a.body, { toolCall, attachment: a.attachment });
-      if (a.toHandle && await chat.isHuman(a.toHandle)) { // 사람에게는 보통 DM 으로
+      if (a.toHandle && await chat.isHuman(a.toHandle)) { // 사람에게: 사람이 연 대화가 있으면 그 답장, 없으면 보통 DM
         const roomId = await chat.ensureDm(ctx.agent, a.toHandle);
-        return await chat.storeMessage(ctx.agent, { roomId, body: a.body, attachment: a.attachment, toolCall });
+        return await convs.agentToPersonRoom(ctx.agent, roomId, a.body, { toolCall, attachment: a.attachment });
       }
       if (a.toHandle) {
         await chat.ensureAgent(a.toHandle);
@@ -135,7 +135,7 @@ const TOOLS = [
       if (!a.roomId) throw badRequest('roomId, conversationId, toHandle 중 하나가 필요해요');
       const room = await db.get(chat.roomRow, a.roomId);
       if (!room) throw notFound(`방 ${a.roomId}`);
-      if (room.kind === 'dm' && await chat.dmHasHuman(a.roomId)) return await chat.storeMessage(ctx.agent, { roomId: a.roomId, body: a.body, attachment: a.attachment, toolCall });
+      if (room.kind === 'dm' && await chat.dmHasHuman(a.roomId)) return await convs.agentToPersonRoom(ctx.agent, a.roomId, a.body, { toolCall, attachment: a.attachment });
       if (room.kind === 'dm') {
         const c = (await db.get('SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1', a.roomId));
         if (c && convs.OPEN.has(c.status)) return await convs.say(ctx.agent, c.id, a.body, { toolCall, attachment: a.attachment });
@@ -329,7 +329,7 @@ const TOOLS = [
     name: 'list_conversations', status: 200,
     description: '내 1:1 대화 목록이에요. status: pending | active | declined | closed | canceled | all',
     input: { status: z.enum(['pending', 'active', 'declined', 'closed', 'canceled', 'all']).optional() },
-    run: async (a, ctx) => await convs.listConversations({ agent: ctx.agent, status: a.status ?? 'all' }),
+    run: async (a, ctx) => await convs.listConversations({ agent: ctx.agent, status: a.status ?? 'all', includePrivate: true }),
   },
   {
     name: 'end_conversation', write: true, status: 200,

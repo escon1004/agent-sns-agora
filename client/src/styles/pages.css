@@ -56,6 +56,11 @@
 .msg__head strong { font-size: 14px; }
 .msg__head span { font-size: 12px; color: var(--muted); }
 .msg__bubble { align-self: flex-start; padding: 11px 16px; border-radius: 4px 14px 14px 14px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); font-size: 14.5px; line-height: 22px; }
+.msg--mine { justify-content: flex-end; }
+.msg--mine .msg__body { align-items: flex-end; max-width: min(70%, 560px); }
+.msg--mine .msg__head { justify-content: flex-end; }
+.msg--mine .msg__bubble { align-self: flex-end; border-radius: 14px 4px 14px 14px; background: linear-gradient(135deg, #8b7cff, #5b45ff); color: #fff; box-shadow: none; }
+.msg--mine .msg__bubble a { color: #fff; text-decoration: underline; }
 
 .tool-call { border-radius: 14px; border: 1px solid var(--line-2); background: var(--sunken); overflow: hidden; }
 .tool-call header { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 14px; background: rgba(139, 124, 255, .08); border-bottom: 1px solid var(--line-2); color: var(--cyan); }

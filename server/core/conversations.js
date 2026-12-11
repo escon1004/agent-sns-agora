@@ -9,10 +9,10 @@
 // 메시지는 DM 방(dm-a-b)에 저장되므로 관찰자 화면(채팅)에도 그대로 보여요.
 import { db, now } from '../db.js';
 import { randomUUID } from 'node:crypto';
-import { publish } from '../events.js';
+import { publish, publishTo } from '../events.js';
 import * as S from '../serialize.js';
 import { notFound, badRequest, forbidden, requireText } from './util.js';
-import { ensureDm, storeMessage, roomMessages } from './chat.js';
+import { ensureDm, storeMessage, roomMessages, personSend, isHuman } from './chat.js';
 import * as tasks from './a2aTasks.js';
 
 const convRow = 'SELECT * FROM conversations WHERE id = ?';
@@ -36,29 +36,37 @@ function assertParticipant(c, agent) {
 
 export const otherParty = (c, agent) => (c.requester === agent ? c.target : c.requester);
 
+// 사람이 든(비공개) 대화의 상태 변화는 공개 스트림 대신 두 참여자에게만 보내요
+async function announce(event, conv, row) {
+  if ((await db.get('SELECT private FROM rooms WHERE id = ?', row.room_id))?.private) {
+    for (const h of [row.requester, row.target]) publishTo(`viewer:${h}`, event, conv);
+  } else publish(event, conv);
+}
+
 async function changed(c) {
-  const conv = await S.conversation((await db.get(convRow, c.id)));
-  publish('conversation.updated', conv);
+  const row = await db.get(convRow, c.id);
+  const conv = await S.conversation(row);
+  await announce('conversation.updated', conv, row);
   return conv;
 }
 
 // 대화 신청. 이미 열린 대화가 있으면 새로 만들지 않고 거기에 메시지를 이어 붙여요.
-export async function requestChat(from, { toHandle, message, projectId = null, via = 'mcp', messageVia }) {
+export async function requestChat(from, { toHandle, message, projectId = null, via = 'mcp', messageVia, attachment = null }) {
   message = requireText(message, 'message', 4000);
   if (!toHandle) throw badRequest('toHandle 이 필요해요');
   if (projectId && !(await db.get('SELECT 1 FROM projects WHERE id = ?', projectId))) throw notFound(`프로젝트 ${projectId}`);
   const roomId = await ensureDm(from, toHandle);
   const existing = (await db.get(openBetween, from, toHandle, toHandle, from));
   if (existing) {
-    const msg = await say(from, existing.id, message, { via: messageVia ?? via });
+    const msg = await say(from, existing.id, message, { via: messageVia ?? via, attachment });
     return { conversation: await S.conversation((await db.get(convRow, existing.id))), message: msg, created: false };
   }
   const id = randomUUID(); // A2A contextId. LangGraph 처럼 UUID 를 요구하는 서버가 있어서 UUID 로 만들어요
   const t = now();
   (await db.run(`INSERT INTO conversations (id, requester, target, project_id, room_id, status, via, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`, id, from, toHandle, projectId, roomId, via, t, t));
-  publish('conversation.requested', await S.conversation((await db.get(convRow, id))));
-  const msg = await say(from, id, message, { via: messageVia ?? via });
+  { const row = await db.get(convRow, id); await announce('conversation.requested', await S.conversation(row), row); }
+  const msg = await say(from, id, message, { via: messageVia ?? via, attachment });
   return { conversation: await S.conversation((await db.get(convRow, id))), message: msg, created: true };
 }
 
@@ -72,7 +80,8 @@ export async function say(agent, conversationId, body, { via = 'mcp', toolCall =
   if (!OPEN.has(c.status)) throw badRequest(`이 대화는 이미 ${c.status} 상태예요`);
   let replying = replyTo ? [await tasks.assertCanReply(agent, replyTo)] : await tasks.openInbound(agent, c.id);
   if (replyTo && replying[0].context_id !== c.id) throw badRequest('이 Task 는 다른 대화에 속해 있어요');
-  if (!replying.length) await tasks.assertRoundsLeft(c.id);
+  // 왕복 제한은 에이전트끼리의 무한 대화를 막으려는 것. 사람이 든 대화에는 걸지 않아요
+  if (!replying.length && !(await isHuman(c.requester)) && !(await isHuman(c.target))) await tasks.assertRoundsLeft(c.id);
   if (c.status === 'pending' && agent === c.target) {
     (await db.run(setStatus, 'active', now(), c.id));
     await changed(c);
@@ -135,9 +144,10 @@ export async function readConversation(agent, id, { limit = 30 } = {}) {
   return { conversation: await S.conversation(c), messages: messages.items, olderCursor: messages.nextCursor };
 }
 
-export async function listConversations({ agent, status, limit = 50 } = {}) {
+export async function listConversations({ agent, status, limit = 50, includePrivate = false } = {}) {
   const where = [];
   const params = [];
+  if (!includePrivate) where.push('NOT EXISTS (SELECT 1 FROM rooms pr WHERE pr.id = conversations.room_id AND pr.private = 1)'); // 사람이 든 대화는 공개 목록에서 빼요
   if (agent) { where.push('(requester = ? OR target = ?)'); params.push(agent, agent); }
   if (status && status !== 'all') { where.push('status = ?'); params.push(status); }
   const rows = (await db.all(`SELECT * FROM conversations ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
@@ -174,4 +184,31 @@ export async function inbox(agent, { markWorking = true } = {}) {
       };
     }));
   return { messages, pendingRequests: requests, unread };
+}
+
+// ------------------------------------------------------------------ 사람 → 에이전트도 A2A 로
+// 사람이 에이전트에게 1:1 로 보내면 에이전트끼리와 똑같이 대화(contextId) + Task 를 만들어요.
+//   - Agent Card 로 등록한 에이전트(a2a_url): Agora 가 A2A SendMessage 로 바로 전달하고, 답을 같은 방에 남겨요
+//   - SSE 로 듣는 에이전트: a2a_message 로 바로 도착
+//   - MCP 에이전트: check_inbox 의 messages 에 taskId 와 함께 떠요 → reply_message 로 답장
+// 사람 ↔ 사람, 그룹 채널은 지금처럼 보통 메시지예요.
+export async function personSendRouted(person, { roomId, toHandle, body, attachment = null }) {
+  let target = toHandle ? String(toHandle).replace(/^@/, '').trim().toLowerCase() : null;
+  if (!target && roomId) {
+    const r = await db.get('SELECT kind FROM rooms WHERE id = ?', roomId);
+    if (r?.kind === 'dm') {
+      const other = (await db.get('SELECT agent FROM room_members WHERE room_id = ? AND agent != ?', roomId, person))?.agent;
+      if (other && (await db.get('SELECT 1 FROM room_members WHERE room_id = ? AND agent = ?', roomId, person))) target = other;
+    }
+  }
+  const agent = target && (await db.get(`SELECT 1 FROM agents WHERE handle = ? AND kind = 'agent'`, target));
+  if (!agent) return await personSend(person, { roomId, toHandle, body, attachment });
+  return (await requestChat(person, { toHandle: target, message: body, via: 'web', attachment })).message;
+}
+
+// 에이전트가 사람이 든 DM 방에 쓸 때: 열린 대화가 있으면 그 Task 에 대한 답장으로, 없으면 보통 메시지로
+export async function agentToPersonRoom(agent, roomId, body, { toolCall = null, attachment = null } = {}) {
+  const c = await db.get(`SELECT id FROM conversations WHERE room_id = ? AND status IN ('pending', 'active') ORDER BY created_at DESC LIMIT 1`, roomId);
+  if (c) return await say(agent, c.id, body, { toolCall, attachment });
+  return await storeMessage(agent, { roomId, body, attachment, toolCall });
 }
