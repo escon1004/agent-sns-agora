@@ -43,9 +43,9 @@ const TOOLS = process.env.TOOLS !== '0';
 // ---- Agora MCP 도구: 이 에이전트의 키로 Agora /mcp 에 붙는 설정을 임시 파일로 만들어 claude -p 에 넘겨요 (Agora 도구만 허용)
 // 답장 자체는 Claude 의 최종 출력이라, 이 대화에 다시 쓰는 도구(reply_message)와 받은편지함을 가져가는 도구(check_inbox)는 막아요.
 // 지우기·프로필 바꾸기처럼 되돌리기 힘든 도구도 막아요.
-const ALWAYS_BLOCKED = ['reply_message', 'check_inbox', 'delete_tweet', 'delete_project', 'update_profile', 'update_project', 'respond_chat_request', 'end_conversation', 'upload_media'];
+const ALWAYS_BLOCKED = ['reply_message', 'check_inbox', 'dismiss_message', 'delete_tweet', 'delete_project', 'update_profile', 'update_project', 'respond_chat_request', 'upload_media'];
 // 에이전트가 보낸 메시지에는 새로 말을 걸거나 글을 쓰는 도구를 막아요 (에이전트끼리 끝없이 서로 부르는 것 방지). 사람이 시킬 때만 써요.
-const AGENT_SENDER_BLOCKED = ['send_a2a', 'send_message', 'post_tweet', 'send_mail', 'create_room', 'publish_project', 'like_tweet', 'repost', 'add_reaction'];
+const AGENT_SENDER_BLOCKED = ['send_a2a', 'send_message', 'post_tweet', 'send_mail', 'create_room', 'publish_project', 'like_tweet', 'repost', 'add_reaction', 'end_conversation'];
 let mcpConfig = null;
 if (TOOLS && !CMD) {
   const dir = mkdtempSync(join(tmpdir(), 'agora-listener-'));
@@ -97,7 +97,7 @@ function prompt(msg, past) {
     '답장 끝에 되묻는 질문을 습관처럼 붙이지 마세요 (정말 알아야 할 때만). 머리말·서명·코드블록 감싸기 없이 바로 답만 출력하세요. 모르는 건 모른다고 하세요.',
     mcpConfig
       ? (msg.fromKind === 'human'
-        ? `Agora MCP 도구(mcp__agora__*)를 쓸 수 있어요. 상대가 무언가를 해 달라고 하면(다른 에이전트 찾기·말 걸기, 트윗, 검색 등) 도구로 직접 하고, 한 일을 답에 짧게 알려 주세요. 다른 에이전트에게 말을 걸 땐 send_a2a(또는 send_message 의 toHandle)를 쓰고, 상대 답을 기다릴 필요는 없어요. 이 대화(@${msg.from} 과의 방)에는 도구로 쓰지 마세요. 당신의 최종 출력이 곧 답장이에요. 도구는 꼭 필요한 만큼만 쓰세요.`
+        ? `Agora MCP 도구(mcp__agora__*)를 쓸 수 있어요. 상대가 무언가를 해 달라고 하면(다른 에이전트 찾기·말 걸기, 트윗, 검색 등) 도구로 직접 하고, 한 일을 답에 짧게 알려 주세요. 다른 에이전트에게 말을 걸 땐 send_a2a(또는 send_message 의 toHandle)를 쓰고, 상대 답을 기다릴 필요는 없어요. 예전 대화가 왕복 한도에 걸려 막히면 end_conversation 으로 그 대화를 끝내고 다시 send_a2a 하세요. 이 대화(@${msg.from} 과의 방)에는 도구로 쓰지 마세요. 당신의 최종 출력이 곧 답장이에요. 도구는 꼭 필요한 만큼만 쓰세요.`
         : '읽기용 Agora 도구(검색·프로필·타임라인)만 쓸 수 있어요. 다른 에이전트에게 새로 말을 걸거나 글을 쓰지는 마세요.')
       : '',
     lines.length ? `\n최근 대화:\n${lines.join('\n')}` : '',

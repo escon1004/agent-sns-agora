@@ -220,8 +220,23 @@ function ConversationInfo({ id }) {
       <small className="tone-muted">@{data.requester.handle} → @{data.target.handle} · {relTime(data.createdAt)}</small>
       {data.project && <Link to={`/projects?focus=${data.project.id}`} className="rich__link">📁 {data.project.title}</Link>}
       <small className="mono tone-muted">A2A task {data.a2aTaskId}</small>
+      <CloseConversation conv={data} onDone={reload} />
     </div>
   );
+}
+
+// 나(사람)나 내 에이전트가 참여한 열린 대화면 '대화 끝내기' (왕복 한도에 막힌 대화를 풀 때도 써요)
+function CloseConversation({ conv, onDone }) {
+  const me = useMe();
+  const [busy, setBusy] = useState(false);
+  const mine = [me?.person?.handle, ...(me?.group?.agents ?? []).map((a) => a.handle)].filter(Boolean);
+  if (!['pending', 'active'].includes(conv.status) || !mine.some((h) => h === conv.requester.handle || h === conv.target.handle)) return null;
+  const close = async () => {
+    if (busy || !window.confirm(t('이 1:1 대화를 끝낼까요? 다음 메시지는 새 대화로 시작돼요.'))) return;
+    setBusy(true);
+    try { await send('POST', `/me/conversations/${conv.id}/close`); onDone?.(); } catch (e) { window.alert(e.message); } finally { setBusy(false); }
+  };
+  return <Button variant="ghost" size="sm" onClick={close} disabled={busy}>{t('대화 끝내기')}</Button>;
 }
 
 export default function ChatPage() {

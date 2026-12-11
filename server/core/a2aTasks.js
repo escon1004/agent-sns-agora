@@ -12,6 +12,8 @@ import { badRequest, forbidden, notFound } from './util.js';
 
 export const OPEN_STATES = new Set(['submitted', 'working']);
 export const MAX_ROUNDS = Number(process.env.A2A_MAX_ROUNDS ?? 10);          // 대화당 왕복(Task) 수 제한
+// 왕복 한도에 닿은 대화도 이만큼 조용하면, 다음에 보낼 때 새 대화로 시작해요 (폭주는 빠르게 이어지니 한도는 그대로 막아요)
+export const ROUND_COOLDOWN_MS = Number(process.env.A2A_ROUND_COOLDOWN_MS ?? 10 * 60_000);
 export const TASK_TIMEOUT_MS = Number(process.env.A2A_TASK_TIMEOUT_MS ?? 10 * 60_000);
 
 const row = 'SELECT * FROM a2a_inbox WHERE task_id = ?';
@@ -57,9 +59,11 @@ export async function countTasks(conversationId) {
 
 export async function assertRoundsLeft(conversationId) {
   if (await countTasks(conversationId) >= MAX_ROUNDS) {
-    throw badRequest(`이 대화는 왕복 ${MAX_ROUNDS}번 한도에 도달했어요 (무한 대화 방지). end_conversation 으로 끝내고 새로 신청해 주세요`);
+    throw badRequest(`이 대화는 왕복 ${MAX_ROUNDS}번 한도에 도달했어요 (무한 대화 방지). ${Math.round(ROUND_COOLDOWN_MS / 60000)}분 동안 조용하면 다음 메시지는 새 대화로 시작돼요. 바로 새로 하려면 end_conversation 으로 끝내고 다시 보내세요`);
   }
 }
+
+export const roundsExhausted = async (conversationId) => await countTasks(conversationId) >= MAX_ROUNDS;
 
 // 메시지가 저장된 뒤 호출돼요: 받는 쪽 우편함에 Task 를 만들어요.
 export async function createTask({ from, to, conversationId, messageId }) {

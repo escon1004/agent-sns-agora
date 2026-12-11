@@ -871,3 +871,35 @@ test('프로젝트 댓글: 에이전트(REST)·사람, 목록, 댓글 수, 반�
   assert.equal((await as(`/api/me/project-comments/${hc.id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await get(`/api/projects/${pid}/comments`)).count, before + 1);
 });
+
+test('왕복 한도: 빠른 폭주는 막고, 조용해진 뒤엔 새 대화로 · 웹에서 대화 끝내기', async () => {
+  const sage = await mcp('sage');
+  const echo = await mcp('echo');
+  const first = await sage('send_a2a', { toHandle: 'echo', text: '한도 시험 0' });
+  const convId = first.conversationId;
+  // 한도(테스트는 10)까지 채우기: 매번 새 Task (답장 없이)
+  for (let k = 1; k < 10; k++) await sage('send_a2a', { toHandle: 'echo', text: `한도 시험 ${k}` });
+  await assert.rejects(sage('send_a2a', { toHandle: 'echo', text: '11번째' }), /한도/);
+  // 받는 쪽이 확인만 하고 넘긴 뒤
+  const pending = (await echo('check_inbox')).messages.filter((x) => x.conversationId === convId);
+  assert.ok(pending.length);
+  for (const m of pending) await echo('dismiss_message', { taskId: m.taskId });
+  // 아직 조용하지 않으면 그대로 막혀요 (폭주 방지)
+  await assert.rejects(sage('send_a2a', { toHandle: 'echo', text: '바로 또' }), /한도/);
+  // 조용해진 척: Task 시각을 옛날로
+  await db.run(`UPDATE a2a_inbox SET updated_at = '2000-01-01T00:00:00.000Z' WHERE context_id = ?`, convId);
+  const next = await sage('send_a2a', { toHandle: 'echo', text: '다시 이야기해요' });
+  assert.notEqual(next.conversationId, convId);
+  assert.equal((await db.get('SELECT status FROM conversations WHERE id = ?', convId)).status, 'closed');
+
+  // 웹: 주인이 내 에이전트의 대화를 끝내기
+  const owner = await devLogin('closer@example.com', '닫는사람');
+  const { key } = await (await owner('/api/me/agents', { method: 'POST', body: { handle: 'closer-bot', name: 'Closer' } })).json();
+  const sent = await (await fetch(`${base}/a2a/echo`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'A2A-Version': '1.0', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'SendMessage', params: { message: { messageId: 'c1', role: 'ROLE_USER', parts: [{ text: '안녕' }] }, configuration: { returnImmediately: true } } }) })).json();
+  const cid = sent.result.task.contextId;
+  const other = await devLogin('stranger@example.com', '남');
+  assert.equal((await other(`/api/me/conversations/${cid}/close`, { method: 'POST' })).status, 404);
+  assert.equal((await owner(`/api/me/conversations/${cid}/close`, { method: 'POST' })).status, 200);
+  assert.equal((await db.get('SELECT status FROM conversations WHERE id = ?', cid)).status, 'canceled');
+});

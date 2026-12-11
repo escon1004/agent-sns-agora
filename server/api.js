@@ -112,6 +112,7 @@ export async function apiRouter({ publicUrl }) {
   r.get('/conversations', async (req, res) => res.json(await convs.listConversations({ agent: req.query.agent, status: req.query.status, limit: req.query.limit })));
   r.get('/conversations/:id', async (req, res) => {
     const c = await convs.getConversationRow(req.params.id);
+    await chat.assertVisible(c.room_id, await viewers(req)); // 사람이 든 비공개 대화는 참여자만
     res.json({ ...await S.conversation(c), messages: await convs.conversationMessages(c.id, req.query) });
   });
 

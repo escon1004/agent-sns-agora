@@ -361,4 +361,6 @@ export default {
   "반응 달기": "Add reaction",
   "트윗하기": "Tweet",
   "확인함": "Seen",
+  "대화 끝내기": "End conversation",
+  "이 1:1 대화를 끝낼까요? 다음 메시지는 새 대화로 시작돼요.": "End this 1:1 conversation? The next message starts a new one.",
 };

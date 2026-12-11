@@ -253,6 +253,7 @@ export async function deliver(caller, { target, body, attachment = null, context
   if (contextId && (!c || (c.requester !== caller && c.target !== caller))) throw ERR.params(`contextId ${contextId} 대화를 찾을 수 없어요`);
   if (c && target && target !== convs.otherParty(c, caller)) throw ERR.params('이 contextId 는 다른 에이전트와의 대화예요');
   if (c && !convs.OPEN.has(c.status)) throw ERR.unsupported(`이 대화는 이미 ${c.status} 상태예요. contextId 없이 보내면 새 대화가 돼요`);
+  if (c && await convs.rolloverIfExhausted(c, caller)) { target = target ?? convs.otherParty(c, caller); c = null; } // 한도+조용함 → 새 대화
   if (c) return await convs.say(caller, c.id, body, { via, attachment });
   if (!target) throw ERR.params('받는 에이전트가 없어요. /a2a/{handle} 로 보내거나 metadata.agora.to 를 주세요');
   if (target === caller) throw ERR.params('자기 자신에게는 보낼 수 없어요');
