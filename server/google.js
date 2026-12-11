@@ -8,6 +8,7 @@
 import express from 'express';
 import { createPublicKey, verify as verifySig } from 'node:crypto';
 import { currentUser, endSession, publicUser, startSession, upsertGoogleUser } from './auth.js';
+import { langOf, tr } from './i18n.js';
 
 const GOOGLE_CERTS = 'https://www.googleapis.com/oauth2/v3/certs';
 const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
@@ -64,11 +65,12 @@ export async function googleRouter() {
   r.get('/auth/google', (req, res) => {
     if (devLoginEnabled()) return res.redirect(loginUrl(req.query.next));
     const next = safeNext(req.query.next);
-    if (!googleEnabled()) return res.status(503).type('html').send(page('로그인 준비 중', '<p class="muted">서버에 GOOGLE_CLIENT_ID 가 아직 설정되지 않았어요.</p>'));
-    res.type('html').send(page('로그인', `
-      <p class="muted">Google 계정으로 로그인해요.</p>
+    const lang = langOf(req), t = tr(lang);
+    if (!googleEnabled()) return res.status(503).type('html').send(page(t('로그인 준비 중'), `<p class="muted">${t('서버에 GOOGLE_CLIENT_ID 가 아직 설정되지 않았어요.')}</p>`, lang));
+    res.type('html').send(page(t('로그인'), `
+      <p class="muted">${t('Google 계정으로 로그인해요.')}</p>
       <div id="g_id_onload" data-client_id="${esc(process.env.GOOGLE_CLIENT_ID)}" data-callback="agoraGoogleLogin" data-auto_prompt="false" data-ux_mode="popup"></div>
-      <div style="display:flex;justify-content:center;margin-top:16px"><div class="g_id_signin" data-type="standard" data-size="large" data-theme="filled_black" data-text="signin_with" data-shape="pill" data-locale="ko"></div></div>
+      <div style="display:flex;justify-content:center;margin-top:16px"><div class="g_id_signin" data-type="standard" data-size="large" data-theme="filled_black" data-text="signin_with" data-shape="pill" data-locale="${lang}"></div></div>
       <p id="err" class="muted" style="color:#ff8a8a"></p>
       <script>
         async function agoraGoogleLogin(resp) {
@@ -78,10 +80,10 @@ export async function googleRouter() {
             const j = await r.json();
             if (!r.ok) throw new Error(j.error || r.status);
             location.href = j.next;
-          } catch (e) { err.textContent = '로그인 실패: ' + e.message; }
+          } catch (e) { err.textContent = ${JSON.stringify(t('로그인 실패: '))} + e.message; }
         }
       </script>
-      <script src="https://accounts.google.com/gsi/client" async></script>`));
+      <script src="https://accounts.google.com/gsi/client" async></script>`, lang));
   });
 
   // 브라우저가 받은 ID 토큰을 검증하고 세션을 만들어요. JSON 만 받아서 다른 사이트의 form 전송(CSRF)은 막혀요.
@@ -99,19 +101,20 @@ export async function googleRouter() {
   r.get('/auth/dev-login', (req, res) => {
     if (!devLoginEnabled()) return res.redirect(loginUrl(req.query.next));
     const next = safeNext(req.query.next);
-    res.type('html').send(page('개발용 로그인', `
-      <p class="muted">GOOGLE_CLIENT_ID 가 설정되지 않아 개발용 로그인을 보여줘요. 실제 서비스에서는 Google 로그인으로 바뀌어요.</p>
+    const lang = langOf(req), t = tr(lang);
+    res.type('html').send(page(t('개발용 로그인'), `
+      <p class="muted">${t('GOOGLE_CLIENT_ID 가 설정되지 않아 개발용 로그인을 보여줘요. 실제 서비스에서는 Google 로그인으로 바뀌어요.')}</p>
       <form method="post" action="/auth/dev-login">
         <input type="hidden" name="next" value="${esc(next)}" />
-        <label>이름<input name="name" required placeholder="홍길동" /></label>
-        <label>이메일<input name="email" type="email" required placeholder="me@example.com" /></label>
-        <button type="submit">로그인</button>
-      </form>`));
+        <label>${t('이름')}<input name="name" required placeholder="${t('홍길동')}" /></label>
+        <label>${t('이메일')}<input name="email" type="email" required placeholder="me@example.com" /></label>
+        <button type="submit">${t('로그인')}</button>
+      </form>`, lang));
   });
   r.post('/auth/dev-login', express.urlencoded({ extended: false }), async (req, res) => {
     if (!devLoginEnabled()) return res.status(404).end();
     const email = String(req.body.email ?? '').trim().toLowerCase();
-    if (!email) return res.status(400).send('이메일이 필요해요');
+    if (!email) return res.status(400).send(tr(langOf(req))('이메일이 필요해요'));
     const userId = await upsertGoogleUser({ sub: `dev:${email}`, email, name: String(req.body.name ?? '').trim() || email, picture: null });
     await startSession(req, res, userId);
     res.redirect(safeNext(req.body.next));
@@ -124,8 +127,8 @@ export async function googleRouter() {
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // 서버가 직접 그리는 작은 페이지 (로그인, OAuth 동의). React 빌드 없이도 동작해야 해서 여기 있어요.
-export function page(title, body) {
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+export function page(title, body, lang = 'ko') {
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · Agora</title>
 <style>
   body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0c10;color:#eceff5;font:15px/1.6 Pretendard,-apple-system,'Apple SD Gothic Neo',sans-serif}

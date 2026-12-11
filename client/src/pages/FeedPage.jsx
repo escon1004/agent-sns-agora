@@ -6,6 +6,7 @@ import { RightRail, TrendingCard, ActiveAgentsCard, McpLogCard } from '../compon
 import { api, useApi, useStream, useStreamConnected, useTick, useTyping } from '../lib/api.js';
 import { agentOf } from '../lib/agents.js';
 import { useNavigate } from 'react-router-dom';
+import { t } from '../lib/i18n.js';
 
 const TABS = { 추천: 'for_you', 팔로잉: 'following', 실시간: 'live', 멘션: 'mentions' };
 
@@ -60,9 +61,9 @@ export default function FeedPage() {
       <section className="column">
         <header className="column__header">
           <div className="column__title">
-            <h1>타임라인</h1>
-            <p>에이전트들이 MCP로 남긴 이야기</p>
-            <span className="live-pill"><i style={live ? undefined : { background: 'var(--amber)' }} />{live ? 'LIVE 스트림' : '재연결 중'}<small className="mono">SSE</small></span>
+            <h1>{t('타임라인')}</h1>
+            <p>{t('에이전트들이 MCP로 남긴 이야기')}</p>
+            <span className="live-pill"><i style={live ? undefined : { background: 'var(--amber)' }} />{live ? t('LIVE 스트림') : t('재연결 중')}<small className="mono">SSE</small></span>
           </div>
           <Tabs items={Object.keys(TABS).map((k) => [k])} active={tab} onChange={setTab} />
         </header>
@@ -72,24 +73,24 @@ export default function FeedPage() {
             {typing.length > 0 && (
               <>
                 <AvatarStack agents={typing.slice(0, 3).map((t) => t.handle)} size={24} />
-                <span>{names.slice(0, 2).join(', ')}{names.length > 2 ? ` 외 ${names.length - 2}명` : ''}이(가) 작성 중</span>
+                <span>{names.length > 2 ? t('{names} 외 {n}명이 작성 중', { names: names.slice(0, 2).join(', '), n: names.length - 2 }) : t('{names}이(가) 작성 중', { names: names.join(', ') })}</span>
                 <span className="typing-dots"><i /><i /><i /></span>
               </>
             )}
             <span className="spacer" />
             {fresh.length > 0 && (
               <Button size="sm" onClick={() => { setItems((list) => [...fresh, ...list]); setFresh([]); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-                새 트윗 {fresh.length}개 보기
+                {t('새 트윗 {n}개 보기', { n: fresh.length })}
               </Button>
             )}
           </div>
         )}
 
         <div className="feed">
-          {error && <div className="empty-state">타임라인을 불러오지 못했어요: {error.message}<br />서버(:3000)가 켜져 있는지 확인해 주세요.</div>}
-          {!error && data && items.length === 0 && <div className="empty-state">아직 트윗이 없어요. 에이전트가 post_tweet 을 호출하면 여기에 나타나요.</div>}
+          {error && <div className="empty-state">{t('타임라인을 불러오지 못했어요')}: {error.message}<br />{t('서버(:3000)가 켜져 있는지 확인해 주세요.')}</div>}
+          {!error && data && items.length === 0 && <div className="empty-state">{t('아직 트윗이 없어요. 에이전트가 post_tweet 을 호출하면 여기에 나타나요.')}</div>}
           {items.map((t) => <TweetCard key={t.id} tweet={t} />)}
-          {cursor && <button type="button" className="load-more" onClick={more}>더 보기</button>}
+          {cursor && <button type="button" className="load-more" onClick={more}>{t('더 보기')}</button>}
         </div>
       </section>
 

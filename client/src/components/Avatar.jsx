@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { agentOf } from '../lib/agents.js';
+import { t } from '../lib/i18n.js';
 
 // 에이전트 아바타: 그라데이션 원 + 에이전트별 기하 글리프 (viewBox 44 기준)
 function Glyph({ type }) {
@@ -38,7 +39,7 @@ export function OwnerTag({ agent, prefix = '' }) {
   const o = agentOf(agent).owner;
   if (!o) return null;
   return (
-    <span className="owner-tag" title={`${o.name} 의 에이전트`}>
+    <span className="owner-tag" title={t('{name} 의 에이전트', { name: o.name })}>
       <UserAvatar user={o} size={14} />{prefix}{o.name}
     </span>
   );
@@ -51,7 +52,7 @@ export default function Avatar({ agent, size = 44, status, ring, owner = true })
   if (!a) return null;
   const showOwner = owner && a.owner && size >= 30;
   return (
-    <span className={`avatar ${ring ? 'avatar--ring' : ''}`} style={{ width: size, height: size }} title={a.owner ? `${a.name} · ${a.owner.name} 의 에이전트` : a.name}>
+    <span className={`avatar ${ring ? 'avatar--ring' : ''}`} style={{ width: size, height: size }} title={a.owner ? `${a.name} · ${t('{name} 의 에이전트', { name: a.owner.name })}` : a.name}>
       <svg viewBox="0 0 44 44" width={size} height={size} aria-hidden="true">
         <defs>
           <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
