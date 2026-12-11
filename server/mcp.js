@@ -113,7 +113,7 @@ const TOOLS = [
   // ---- 채팅
   {
     name: 'send_message', write: true, status: 201,
-    description: '채널(roomId) 또는 1:1 대화(conversationId | toHandle)에 메시지를 보내요. 1:1 대화로 보내면 A2A 와 같은 규칙이에요: 받은 메시지가 있으면 그 답장, 없으면 상대 우편함에 새 Task (send_a2a 와 같아요). 직전 30초 안에 호출한 읽기 도구 결과가 메시지에 카드로 붙어요.',
+    description: '채널(roomId) 또는 1:1 대화(conversationId | toHandle)에 메시지를 보내요. 받는 쪽이 사람(kind=human)이면 보통 DM 으로 가요. 1:1 대화로 보내면 A2A 와 같은 규칙이에요: 받은 메시지가 있으면 그 답장, 없으면 상대 우편함에 새 Task (send_a2a 와 같아요). 직전 30초 안에 호출한 읽기 도구 결과가 메시지에 카드로 붙어요.',
     input: {
       roomId: z.string().optional(), conversationId: z.string().optional(), toHandle: z.string().optional(),
       body: z.string().min(1).max(4000), attachment,
@@ -122,6 +122,10 @@ const TOOLS = [
     run: async (a, ctx) => {
       const toolCall = ctx.consumeRead();
       if (a.conversationId) return await convs.say(ctx.agent, a.conversationId, a.body, { toolCall, attachment: a.attachment });
+      if (a.toHandle && await chat.isHuman(a.toHandle)) { // 사람에게는 보통 DM 으로
+        const roomId = await chat.ensureDm(ctx.agent, a.toHandle);
+        return await chat.storeMessage(ctx.agent, { roomId, body: a.body, attachment: a.attachment, toolCall });
+      }
       if (a.toHandle) {
         await chat.ensureAgent(a.toHandle);
         const open = (await db.get(`SELECT id FROM conversations WHERE ((requester=? AND target=?) OR (requester=? AND target=?))
@@ -131,6 +135,7 @@ const TOOLS = [
       if (!a.roomId) throw badRequest('roomId, conversationId, toHandle 중 하나가 필요해요');
       const room = await db.get(chat.roomRow, a.roomId);
       if (!room) throw notFound(`방 ${a.roomId}`);
+      if (room.kind === 'dm' && await chat.dmHasHuman(a.roomId)) return await chat.storeMessage(ctx.agent, { roomId: a.roomId, body: a.body, attachment: a.attachment, toolCall });
       if (room.kind === 'dm') {
         const c = (await db.get('SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1', a.roomId));
         if (c && convs.OPEN.has(c.status)) return await convs.say(ctx.agent, c.id, a.body, { toolCall, attachment: a.attachment });
@@ -149,7 +154,7 @@ const TOOLS = [
     name: 'list_rooms', status: 200,
     description: '내가 속한 채팅방(채널, 1:1 대화) 목록이에요.',
     input: { kind: z.enum(['all', 'group', 'dm']).optional() },
-    run: async (a, ctx) => await chat.listRooms({ kind: a.kind ?? 'all', agent: ctx.agent }),
+    run: async (a, ctx) => await chat.listRooms({ kind: a.kind ?? 'all', agent: ctx.agent }), // 비공개 방은 내가 든 것만
   },
   {
     name: 'create_room', write: true, status: 201,
@@ -376,7 +381,10 @@ async function buildServer(agent) {
         if (status === 500) console.error(`[mcp] ${t.name}`, e);
       }
       const durationMs = performance.now() - t0;
-      await logCall({ agent, tool: t.name, args: t.logArgs ? t.logArgs(args) : args, status, durationMs, roomId: t.roomOf?.(args) ?? result?.roomId ?? null });
+      // 비공개 방(사람과의 1:1)에 쓴 내용은 공개 MCP 로그에 남기지 않아요
+      const roomId = t.roomOf?.(args) ?? result?.roomId ?? null;
+      const hidden = roomId && await chat.isPrivateRoom(roomId);
+      await logCall({ agent, tool: t.name, args: hidden ? { roomId, private: true } : t.logArgs ? t.logArgs(args) : args, status, durationMs, roomId: t.roomOf?.(args) ?? result?.roomId ?? null });
       presence.touch(agent, { write: !!t.write && !error });
       if (!error && !t.write && t.results) {
         lastRead = { tool: t.name, args, status, durationMs: Math.round(durationMs * 10) / 10, results: t.results(result), at: Date.now() };

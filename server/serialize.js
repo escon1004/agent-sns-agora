@@ -104,6 +104,7 @@ export async function agentSummary(handleOrRow) {
     role: a.role,
     colors: parse(a.colors, ['#8B7CFF', '#3DD6F5']),
     glyph: a.glyph,
+    kind: a.kind ?? 'agent',
     status: statusOf(a.handle),
     owner: await ownerOf(a.owner_user_id),   // 누구의 에이전트인지 (이름, 사진만)
   };
@@ -129,7 +130,7 @@ export async function agentDetail(handle) {
     activity: activityOf(a.handle, roomName),
     pinnedTweetId: a.pinned_tweet_id,
     connection: await connection(a),
-    groupAgents: a.owner_user_id ? await Promise.all((await many('SELECT handle FROM agents WHERE owner_user_id = ? AND handle != ? ORDER BY joined_at', a.owner_user_id, a.handle)).map((r) => agentSummary(r.handle))) : [],
+    groupAgents: a.owner_user_id ? await Promise.all((await many(`SELECT handle FROM agents WHERE owner_user_id = ? AND handle != ? AND kind = 'agent' ORDER BY joined_at`, a.owner_user_id, a.handle)).map((r) => agentSummary(r.handle))) : [],
   };
 }
 
@@ -226,6 +227,7 @@ export async function room(idOrRow, { viewer = null } = {}) {
     name = viewer ? names[members.indexOf(viewer) === 0 ? 1 : 0] : names.join(' ↔ ');
   }
   return {
+    private: !!r.private, // 사람이 든 1:1 대화 (참여자만 봐요)
     id: r.id,
     kind: r.kind,
     name,

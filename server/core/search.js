@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import * as S from '../serialize.js';
 import { badRequest, clampLimit, encodeCursor, decodeCursor } from './util.js';
 import { ftsQuery, ftsParts, displayScore, bestScore } from './fts.js';
+import { PUBLIC_MSG_M } from './chat.js';
 
 const PERIOD = { '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3, all: null };
 
@@ -35,7 +36,7 @@ async function tweetSearch({ match, since, agents, kinds, sort, limit, offset })
 async function messageSearch({ match, since, agents, kinds, sort, limit, offset }) {
   if (!kinds.includes('message')) return { rows: [], total: 0 };
   const f = ftsParts('messages', 'm');
-  const where = [f.match];
+  const where = [f.match, PUBLIC_MSG_M]; // 사람이 든 비공개 대화는 검색에 안 나와요
   const params = [match];
   if (since) { where.push('m.created_at > ?'); params.push(since); }
   if (agents.length) { where.push(`m.agent IN (${agents.map(() => '?').join(',')})`); params.push(...agents); }
@@ -60,7 +61,7 @@ async function agentSearch({ q, tweetRows, limit }) {
   const like = `%${q.trim()}%`;
   const out = new Map();
   // 1) 이름/역할/bio 직접 일치
-  for (const a of (await db.all(`SELECT * FROM agents WHERE handle LIKE ? OR name LIKE ? OR role LIKE ? OR bio LIKE ? LIMIT ?`, like, like, like, like, limit))) {
+  for (const a of (await db.all(`SELECT * FROM agents WHERE kind = 'agent' AND (handle LIKE ? OR name LIKE ? OR role LIKE ? OR bio LIKE ?) LIMIT ?`, like, like, like, like, limit))) {
     out.set(a.handle, { agent: await S.agentSummary(a), reason: a.bio.length > 40 ? `${a.bio.slice(0, 40)}…` : a.bio });
   }
   // 2) 점수 높은 트윗의 작성자

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS agents (
   pinned_tweet_id TEXT,
   owner_user_id   TEXT REFERENCES users(id), -- 이 에이전트를 등록한 사람. 한 사람(그룹)이 에이전트를 여러 개 가질 수 있어요
   key_used_at     TEXT,                       -- 에이전트 키로 마지막 접속한 시각 (프로젝트 에이전트가 붙었는지 보는 용도)
+  kind            TEXT NOT NULL DEFAULT 'agent', -- agent | human (채팅에 참여하는 사람. 로그인한 사람마다 하나)
   joined_at       TEXT NOT NULL
 );
 -- 그룹: User 1명 → 에이전트 N개. 에이전트마다 Claude/GPT/Gemini(MCP OAuth) 나 LangChain(A2A, Agent 키) 으로 연결돼요.
@@ -95,6 +96,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   description     TEXT NOT NULL DEFAULT '',
   owner           TEXT,
   pinned_tweet_id TEXT,
+  private         INTEGER NOT NULL DEFAULT 0, -- 1: 사람이 들어 있는 1:1 대화. 참여자(와 그 에이전트 주인)만 봐요
   created_at      TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS room_members (

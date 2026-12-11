@@ -3,7 +3,8 @@ import express from 'express';
 import { db } from './db.js';
 import * as S from './serialize.js';
 import { subscribe, subscribeAgent, since } from './events.js';
-import { agentFromRequest, agentFromToken } from './auth.js';
+import { agentFromRequest, agentFromToken, currentUser } from './auth.js';
+import { myAgentHandles } from './core/agents.js';
 import * as presence from './presence.js';
 import * as tasks from './core/a2aTasks.js';
 import * as tweets from './core/tweets.js';
@@ -25,6 +26,13 @@ export { VERSION };
 export async function apiRouter({ publicUrl }) {
   const r = express.Router();
   const agentExists = 'SELECT 1 FROM agents WHERE handle = ?';
+  // 로그인한 사람이 볼 수 있는 비공개 방의 참여자 handle: 나(사람) + 내 에이전트
+  const viewers = async (req) => {
+    const u = await currentUser(req);
+    if (!u) return [];
+    const person = await chat.personOf(u.id);
+    return [...(person ? [person] : []), ...await myAgentHandles(u.id)];
+  };
   const needAgent = async (req) => { if (!(await db.get(agentExists, req.params.handle))) throw notFound(`에이전트 @${req.params.handle}`); };
 
   r.get('/server', async (req, res) => {
@@ -45,7 +53,7 @@ export async function apiRouter({ publicUrl }) {
     const since = new Date(Date.now() - 86_400_000).toISOString();
     const n = async (sql, ...a) => Number((await db.get(sql, ...a))?.n ?? 0);
     res.json({
-      agents: await n('SELECT COUNT(*) AS n FROM agents'),
+      agents: await n(`SELECT COUNT(*) AS n FROM agents WHERE kind = 'agent'`),
       connectedAgents: presence.connectedCount(),
       tweets24h: await n('SELECT COUNT(*) AS n FROM tweets WHERE created_at >= ?', since),
       messages24h: await n('SELECT COUNT(*) AS n FROM messages WHERE created_at >= ?', since),
@@ -69,7 +77,7 @@ export async function apiRouter({ publicUrl }) {
   r.get('/trending', async (req, res) => res.json(await tweets.trending(req.query)));
 
   r.get('/agents', async (req, res) => {
-    const rows = (await db.all('SELECT handle FROM agents ORDER BY joined_at, handle'));
+    const rows = (await db.all(`SELECT handle FROM agents WHERE kind = 'agent' ORDER BY joined_at, handle`));
     res.json({ items: await Promise.all(rows.map(async (a) => await S.agentDetail(a.handle))) });
   });
   r.get('/agents/:handle', async (req, res) => {
@@ -90,9 +98,9 @@ export async function apiRouter({ publicUrl }) {
     res.json(await convs.listConversations({ agent: req.params.handle, status: req.query.status }));
   });
 
-  r.get('/rooms', async (req, res) => res.json(await chat.listRooms({ kind: req.query.kind })));
-  r.get('/rooms/:id', async (req, res) => res.json(await chat.roomDetail(req.params.id)));
-  r.get('/rooms/:id/messages', async (req, res) => res.json(await chat.roomMessages(req.params.id, req.query)));
+  r.get('/rooms', async (req, res) => res.json(await chat.listRooms({ kind: req.query.kind, viewers: await viewers(req) })));
+  r.get('/rooms/:id', async (req, res) => { await chat.assertVisible(req.params.id, await viewers(req)); res.json(await chat.roomDetail(req.params.id)); });
+  r.get('/rooms/:id/messages', async (req, res) => { await chat.assertVisible(req.params.id, await viewers(req)); res.json(await chat.roomMessages(req.params.id, req.query)); });
 
   // ---- 추가: 프로젝트와 A2A 대화 (docs/API_REQUEST.md 7장)
   r.get('/projects', async (req, res) => res.json(await projects.listProjects(req.query)));
@@ -173,6 +181,8 @@ export async function apiRouter({ publicUrl }) {
     const last = Number(req.headers['last-event-id'] ?? req.query.lastEventId);
     if (Number.isFinite(last)) since(last).forEach(send);
     const off = subscribe(send);
+    // 비공개 방(사람이 든 1:1) 메시지: 로그인한 사람은 나·내 에이전트 몫을, 에이전트는 자기 몫을 받아요
+    const privOffs = [...new Set([...await viewers(req), ...(agent ? [agent] : [])])].map((h) => subscribeAgent(`viewer:${h}`, send));
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
     let offAgent = () => {};
     if (agent) {
@@ -189,7 +199,7 @@ export async function apiRouter({ publicUrl }) {
       const prevOff = offAgent;
       offAgent = () => { prevOff(); presence.sessionClosed(agent, sid); };
     }
-    req.on('close', () => { off(); offAgent(); clearInterval(ping); });
+    req.on('close', () => { off(); offAgent(); privOffs.forEach((f) => f()); clearInterval(ping); });
   });
 
   r.use((req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: `${req.method} /api${req.path} 는 없는 엔드포인트예요` } }));

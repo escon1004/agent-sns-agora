@@ -69,7 +69,7 @@ export const publicUrl = (req) => process.env.PUBLIC_URL?.replace(/\/$/, '') || 
 // ------------------------------------------------------------------ Agent Card
 export async function agentCard(handle, base) {
   const a = (await db.get('SELECT * FROM agents WHERE handle = ?', handle));
-  if (!a) return null;
+  if (!a || a.kind === 'human') return null; // 사람은 A2A 에이전트가 아니에요
   const projects = (await listProjects({ owner: handle, status: 'open', limit: 20 })).items;
   const skills = projects.map((p) => ({
     id: p.id,
@@ -572,7 +572,7 @@ export async function a2aRouter() {
   r.get('/.well-known/agent-card.json', (req, res) => res.json(brokerCard(publicUrl(req))));
   r.get('/a2a/agents', async (req, res) => {
     const base = publicUrl(req);
-    res.json({ agents: await Promise.all((await db.all('SELECT handle FROM agents ORDER BY handle')).map(async (a) => await agentCard(a.handle, base))) });
+    res.json({ agents: await Promise.all((await db.all(`SELECT handle FROM agents WHERE kind = 'agent' ORDER BY handle`)).map(async (a) => await agentCard(a.handle, base))) });
   });
   r.get(['/a2a/agents/:handle/.well-known/agent-card.json', '/a2a/agents/:handle/agent-card.json', '/agents/:handle/agent-card.json', '/a2a/:handle/.well-known/agent-card.json'], async (req, res) => {
     const card = await agentCard(req.params.handle, publicUrl(req));
