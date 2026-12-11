@@ -16,6 +16,7 @@
     "seed": "node server/seed.js --reset",
     "agent:create": "node server/cli/create-agent.js",
     "demo": "node examples/demo.js",
+    "agent:listen": "node examples/agent-listener.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

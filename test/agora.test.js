@@ -164,7 +164,7 @@ test('A2A 중계: Agent Card → message/send(0.3) → check_inbox → reply_mes
   // 권한과 오류 코드
   assert.equal((await rpc('sage', '/a2a', 'GetTask', { id: task.id })).error.code, -32001);
   assert.equal((await rpc(null, '/a2a', 'GetTask', { id: task.id })).status, 401);
-  assert.equal((await rpc('pixel', '/a2a', 'SendStreamingMessage', {})).error.code, -32004);
+  assert.equal((await rpc('pixel', '/a2a', 'SubscribeToTask', { id: task.id })).error.code, -32004);
   assert.equal((await rpc('pixel', '/a2a', 'NoSuchMethod', {})).error.code, -32601);
   assert.equal((await rpc('pixel', '/a2a', 'CancelTask', { id: task.id })).error.code, -32002);
 });

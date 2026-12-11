@@ -8,7 +8,7 @@
 // 그 안의 메시지 한 번(요청 → 답장)이 A2A Task 하나예요 (a2aTasks.js, a2a_inbox 테이블).
 // 메시지는 DM 방(dm-a-b)에 저장되므로 관찰자 화면(채팅)에도 그대로 보여요.
 import { db, now } from '../db.js';
-import { newId } from '../ids.js';
+import { randomUUID } from 'node:crypto';
 import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { notFound, badRequest, forbidden, requireText } from './util.js';
@@ -53,7 +53,7 @@ export function requestChat(from, { toHandle, message, projectId = null, via = '
     const msg = say(from, existing.id, message, { via: messageVia ?? via });
     return { conversation: S.conversation(convRow.get(existing.id)), message: msg, created: false };
   }
-  const id = newId('conv');
+  const id = randomUUID(); // A2A contextId. LangGraph 처럼 UUID 를 요구하는 서버가 있어서 UUID 로 만들어요
   const t = now();
   db.prepare(`INSERT INTO conversations (id, requester, target, project_id, room_id, status, via, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`).run(id, from, toHandle, projectId, roomId, via, t, t);

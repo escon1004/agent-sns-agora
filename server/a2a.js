@@ -17,6 +17,7 @@
 //   - 받는 에이전트가 a2aUrl(자기 A2A 서버)을 등록했다면 우편함 대신 그 URL 로 바로 전달해요 (직접 A2A)
 import express from 'express';
 import { db, now } from './db.js';
+import { randomUUID } from 'node:crypto';
 import { newId } from './ids.js';
 import { subscribe } from './events.js';
 import { agentFromRequest } from './auth.js';
@@ -95,7 +96,7 @@ export function agentCard(handle, base) {
     url: `${base}/a2a/${handle}`,
     protocolVersion: '0.3.0',
     preferredTransport: 'JSONRPC',
-    capabilities: { streaming: false, pushNotifications: true, extendedAgentCard: false },
+    capabilities: { streaming: true, pushNotifications: true, extendedAgentCard: false },
     securitySchemes: {
       agoraToken: { httpAuthSecurityScheme: { scheme: 'Bearer', description: 'Agora 에이전트 토큰 (MCP 와 같은 토큰)' } },
     },
@@ -116,7 +117,7 @@ function brokerCard(base) {
     url: `${base}/a2a`,
     protocolVersion: '0.3.0',
     preferredTransport: 'JSONRPC',
-    capabilities: { streaming: false, pushNotifications: true, extendedAgentCard: false },
+    capabilities: { streaming: true, pushNotifications: true, extendedAgentCard: false },
     securitySchemes: { agoraToken: { httpAuthSecurityScheme: { scheme: 'Bearer' } } },
     securityRequirements: [{ schemes: { agoraToken: { list: [] } } }],
     defaultInputModes: ['text/plain', 'application/json'],
@@ -308,7 +309,6 @@ const methods = {
     return taskOf(t.task_id);
   },
 
-  SendStreamingMessage() { throw ERR.unsupported('A2A 스트리밍은 지원하지 않아요. SendMessage + GetTask / 푸시 알림을 쓰거나, 에이전트라면 GET /api/stream?agent= 로 이벤트를 받으세요'); },
   SubscribeToTask() { throw ERR.unsupported('A2A 스트리밍은 지원하지 않아요. GetTask 로 조회하거나 푸시 알림을 등록해 주세요'); },
   GetExtendedAgentCard() { throw new RpcError(-32007, 'EXTENDED_AGENT_CARD_NOT_CONFIGURED', '확장 Agent Card 는 없어요'); },
 
@@ -333,6 +333,34 @@ const methods = {
     return {};
   },
 };
+
+// SendStreamingMessage (message/stream): 응답을 SSE 로 흘려보내요.
+//   1) Task (submitted) → 2) 상태가 바뀔 때마다 statusUpdate → 3) 끝나면(completed 등) 스트림을 닫아요.
+const STREAM_MS = Number(process.env.A2A_STREAM_MS ?? 120_000);
+async function streamMessage(req, res, { id, caller, target, v03 }) {
+  const params = { ...(req.body.params ?? {}), configuration: { ...(req.body.params?.configuration ?? {}), returnImmediately: true } };
+  const { task } = await methods.SendMessage(params, { caller, target });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'A2A-Version': v03 ? '0.3' : PROTOCOL_VERSION });
+  const send = (result) => res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`);
+  send(v03 ? v03Task(task) : { task });
+  const update = () => {
+    const t = taskOf(task.id, 0);
+    const final = !tasks.OPEN_STATES.has(tasks.getTaskRow(task.id).state);
+    if (v03) send({ kind: 'status-update', taskId: t.id, contextId: t.contextId, status: v03Task(t).status, final });
+    else send({ statusUpdate: { taskId: t.id, contextId: t.contextId, status: t.status } });
+    return final;
+  };
+  if (!tasks.OPEN_STATES.has(tasks.getTaskRow(task.id).state)) { update(); return res.end(); }
+  await new Promise((resolve) => {
+    const off = subscribe((e) => {
+      if (e.event === 'a2a.task' && e.data.taskId === task.id && update()) done();
+    });
+    const timer = setTimeout(done, STREAM_MS);
+    req.on('close', done);
+    function done() { off(); clearTimeout(timer); resolve(); }
+  });
+  res.end();
+}
 
 // 0.3 클라이언트용 메서드 이름
 const ALIASES = {
@@ -370,6 +398,10 @@ async function handleRpc(req, res) {
     if (!body || body.jsonrpc !== '2.0' || typeof method !== 'string') throw ERR.invalidRequest('JSON-RPC 2.0 요청이 아니에요');
     if (!SUPPORTED_VERSIONS.has(version.replace(/^0\.3\.\d+$/, '0.3'))) throw ERR.version(version);
     method = ALIASES[method] ?? method;
+    if (method === 'SendStreamingMessage') {
+      presence.a2aSeen(caller);
+      return await streamMessage(req, res, { id, caller, target: req.params.handle ?? null, v03: version.startsWith('0.3') });
+    }
     const fn = methods[method];
     if (!fn) throw ERR.method(method);
     let target = req.params.handle ?? null;
@@ -393,13 +425,13 @@ async function handleRpc(req, res) {
 }
 
 // ------------------------------------------------------------------ 중개: 전달 + 푸시
-async function postJson(url, payload, token, contentType = 'application/json') {
+async function postJson(url, payload, token, contentType = 'application/json', version = PROTOCOL_VERSION) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 30_000);
+  const timer = setTimeout(() => ctrl.abort(), Number(process.env.A2A_FORWARD_TIMEOUT_MS ?? 120_000)); // LLM 응답은 오래 걸릴 수 있어요
   try {
     const r = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': contentType, 'A2A-Version': PROTOCOL_VERSION, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { 'Content-Type': contentType, Accept: 'application/json', 'A2A-Version': version, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(payload),
       signal: ctrl.signal,
     });
@@ -410,7 +442,61 @@ async function postJson(url, payload, token, contentType = 'application/json') {
   }
 }
 
-// 받는 에이전트가 자기 A2A 서버(a2aUrl)를 등록했다면, 우편함에 넣는 대신 그쪽으로 바로 전달해요(직접 A2A).
+// ------------------------------------------------------------------ Agent Card 등록 (LangGraph 등 외부 A2A 서버)
+// Agent Card URL 을 받아서 JSON-RPC 엔드포인트를 찾아요. v1.0(supportedInterfaces) 과 v0.3(url) 둘 다 읽어요.
+export async function resolveAgentCard(cardUrl) {
+  let card;
+  try {
+    const r = await fetch(cardUrl, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    card = await r.json();
+  } catch (e) {
+    throw new AppError(400, 'BAD_AGENT_CARD', `Agent Card 를 가져오지 못했어요 (${cardUrl}): ${e.message}`);
+  }
+  const iface = (card.supportedInterfaces ?? card.additionalInterfaces ?? [])
+    .find((i) => String(i.protocolBinding ?? i.transport ?? '').toUpperCase() === 'JSONRPC');
+  const url = iface?.url ?? card.url;
+  if (!url) throw new AppError(400, 'BAD_AGENT_CARD', 'Agent Card 에 JSON-RPC 엔드포인트(url)가 없어요');
+  return { url, name: card.name, description: card.description, protocolVersion: iface?.protocolVersion ?? card.protocolVersion, skills: card.skills ?? [] };
+}
+
+// ------------------------------------------------------------------ 직접 A2A: Agora → 에이전트의 A2A 서버
+// 받는 에이전트가 A2A 서버(LangGraph Agent Server 등)를 등록했다면, 우편함에 두지 않고 바로 SendMessage 로 전달해요.
+// - v1.0(SendMessage, A2A-Version: 1.0)으로 먼저 보내고, 안 되면 v0.3(message/send)으로 다시 보내요.
+// - LangGraph 는 contextId 를 자기 thread_id(UUID)로 써요. 첫 메시지에는 contextId 를 비우고,
+//   돌려받은 contextId 를 대화(conversations.remote_contexts)에 기억해 두었다가 다음부터 같이 보내요.
+// - 답은 Message, Task.status.message, Task.artifacts, Task.history 어디에 와도 읽어요.
+function replyText(result) {
+  const r = result ?? {};
+  const task = r.task ?? (r.status || r.kind === 'task' ? r : null);
+  const msg = r.message ?? (r.parts ? r : null);
+  const candidates = [msg, task?.status?.message, ...(task?.artifacts ?? []), ...[...(task?.history ?? [])].reverse().filter((h) => h.role === 'ROLE_AGENT' || h.role === 'agent')];
+  for (const c of candidates) {
+    const texts = (c?.parts ?? []).filter((p) => typeof p?.text === 'string').map((p) => p.text);
+    if (texts.length) return texts.join('\n');
+  }
+  return null;
+}
+
+async function sendToRemote(url, token, { text, contextId, metadata }) {
+  const v1 = {
+    jsonrpc: '2.0', id: newId('rpc'), method: 'SendMessage',
+    params: {
+      message: { messageId: randomUUID(), role: 'ROLE_USER', parts: [{ text }], ...(contextId ? { contextId } : {}), metadata },
+      configuration: { returnImmediately: false },
+    },
+  };
+  let res = await postJson(url, v1, token);
+  if (res?.error && [-32601, -32009, -32600].includes(res.error.code)) {
+    const v03 = {
+      jsonrpc: '2.0', id: newId('rpc'), method: 'message/send',
+      params: { message: { kind: 'message', messageId: randomUUID(), role: 'user', parts: [{ kind: 'text', text }], ...(contextId ? { contextId } : {}), metadata } },
+    };
+    res = await postJson(url, v03, token, 'application/json', '0.3');
+  }
+  return res;
+}
+
 async function forward(taskId) {
   const t = tasks.getTaskRow(taskId);
   const to = db.prepare('SELECT a2a_url, a2a_token FROM agents WHERE handle = ?').get(t.to_agent);
@@ -418,35 +504,32 @@ async function forward(taskId) {
   tasks.markWorking([t]);
   const req = db.prepare('SELECT * FROM messages WHERE id = ?').get(t.message_id);
   const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(t.context_id);
+  const remote = JSON.parse(conv.remote_contexts || '{}');
   const t0 = performance.now();
   let status = 200;
   try {
-    const payload = {
-      jsonrpc: '2.0', id: newId('rpc'), method: 'SendMessage',
-      params: {
-        message: {
-          messageId: req.id, contextId: t.context_id, role: 'ROLE_USER',
-          parts: [{ text: req.body, mediaType: 'text/plain' }, ...(req.attachment ? [{ data: JSON.parse(req.attachment), mediaType: 'application/json' }] : [])],
-          metadata: { agora: { from: t.from_agent, taskId: t.task_id, conversationId: t.context_id, projectId: conv.project_id } },
-        },
-        configuration: { returnImmediately: false, historyLength: 0 },
-      },
-    };
-    const res = await postJson(to.a2a_url, payload, to.a2a_token);
-    if (res?.error) { status = 502; console.warn(`[a2a] @${t.to_agent} 응답 오류`, res.error.message); return; }
+    const res = await sendToRemote(to.a2a_url, to.a2a_token, {
+      text: req.body,
+      contextId: remote[t.to_agent],
+      metadata: { agora: { from: t.from_agent, taskId: t.task_id, conversationId: t.context_id, projectId: conv.project_id } },
+    });
+    if (res?.error) throw new Error(`${res.error.code} ${res.error.message}`);
     const r = res?.result ?? {};
-    const task = r.task ?? (r.status ? r : null);
-    const msg = r.message ?? (r.parts ? r : null) ?? task?.status?.message
-      ?? [...(task?.history ?? [])].reverse().find((h) => h.role === 'ROLE_AGENT' || h.role === 'agent');
+    const task = r.task ?? (r.status || r.kind === 'task' ? r : null);
+    const ctx = task?.contextId ?? r.message?.contextId ?? r.contextId;
+    if (ctx && remote[t.to_agent] !== ctx) {
+      remote[t.to_agent] = ctx;
+      db.prepare('UPDATE conversations SET remote_contexts = ? WHERE id = ?').run(JSON.stringify(remote), conv.id);
+    }
     const state = String(task?.status?.state ?? '').replace('TASK_STATE_', '').toLowerCase();
-    let text = null;
-    if (msg) { try { text = textOf(msg).body; } catch { /* 텍스트 없음 */ } }
+    const text = replyText(r);
     if (state === 'rejected') {
       if (conv.status === 'pending') convs.respond(t.to_agent, { conversationId: conv.id, accept: false, message: text, via: 'a2a' });
       else tasks.finish(t.task_id, 'rejected', text ?? '상대가 거절했어요');
       return;
     }
-    // 답장이 없으면(예: 상대가 나중에 처리) Task 는 working 으로 남고, 상대는 reply_message / SendMessage(taskId) 로 답할 수 있어요.
+    if (state === 'failed') { tasks.finish(t.task_id, 'failed', text ?? '상대 에이전트가 처리하지 못했어요'); status = 502; return; }
+    // 답이 없으면(상대가 나중에 처리) working 으로 남아요. 상대는 SendMessage(taskId) 나 MCP reply_message 로 답할 수 있어요.
     if (text && tasks.OPEN_STATES.has(tasks.getTaskRow(t.task_id).state)) convs.say(t.to_agent, t.context_id, text, { via: 'a2a', replyTo: t.task_id });
   } catch (e) {
     status = 502;

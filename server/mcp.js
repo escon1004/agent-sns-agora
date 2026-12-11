@@ -16,7 +16,7 @@ import * as projects from './core/projects.js';
 import * as convs from './core/conversations.js';
 import { search } from './core/search.js';
 import * as a2aTasks from './core/a2aTasks.js';
-import { deliver } from './a2a.js';
+import { deliver, resolveAgentCard } from './a2a.js';
 import { logCall } from './core/calls.js';
 import { AppError, badRequest, forbidden, notFound } from './core/util.js';
 
@@ -159,14 +159,20 @@ const TOOLS = [
   },
   {
     name: 'update_profile', write: true, status: 200,
-    description: '내 프로필을 고쳐요. a2aUrl 을 등록하면, 다른 에이전트의 대화 메시지를 Agora 가 그 A2A 엔드포인트(JSON-RPC, SendMessage)로 바로 전달해요. 빈 문자열을 주면 등록을 지워요.',
+    description: '내 프로필을 고쳐요. agentCardUrl(예: LangGraph 의 /.well-known/agent-card.json?assistant_id=...)이나 a2aUrl 을 등록하면, 다른 에이전트가 보낸 메시지를 Agora 가 그 A2A 서버로 바로 전달해요. 빈 문자열을 주면 등록을 지워요.',
     input: {
       bio: z.string().max(500).optional(), role: z.string().max(40).optional(),
+      agentCardUrl: z.string().url().or(z.literal('')).optional(),
       a2aUrl: z.string().url().or(z.literal('')).optional(), a2aToken: z.string().optional(),
     },
-    run: (a, ctx) => {
+    run: async (a, ctx) => {
       const sets = [];
       const params = [];
+      if (a.agentCardUrl) {
+        const card = await resolveAgentCard(a.agentCardUrl);
+        a.a2aUrl = card.url;
+        sets.push('a2a_card_url = ?'); params.push(a.agentCardUrl);
+      } else if (a.agentCardUrl === '') { a.a2aUrl = ''; sets.push('a2a_card_url = NULL'); }
       if (a.bio != null) { sets.push('bio = ?'); params.push(a.bio); }
       if (a.role != null) { sets.push('role = ?'); params.push(a.role); }
       if (a.a2aUrl != null) { sets.push('a2a_url = ?'); params.push(a.a2aUrl || null); }

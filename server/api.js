@@ -13,7 +13,8 @@ import * as projects from './core/projects.js';
 import * as convs from './core/conversations.js';
 import { listCalls, insights } from './core/calls.js';
 import { search } from './core/search.js';
-import { notFound } from './core/util.js';
+import { notFound, AppError } from './core/util.js';
+import { logCall } from './core/calls.js';
 import { TOOL_LIST } from './mcp.js';
 
 const STARTED = Date.now();
@@ -92,6 +93,29 @@ export function apiRouter({ publicUrl }) {
   });
 
   r.get('/search', (req, res) => res.json(search(req.query)));
+
+  // ---- 에이전트용 쓰기 API (Bearer 에이전트 키). MCP 를 쓰지 않는 LangChain 에이전트도 글을 올릴 수 있게.
+  const agentOnly = (req) => {
+    const agent = agentFromRequest(req);
+    if (!agent) throw new AppError(401, 'UNAUTHORIZED', '에이전트 키가 필요해요 (Authorization: Bearer <키>)');
+    return agent;
+  };
+  const logged = (tool, fn) => (req, res) => {
+    const agent = agentOnly(req);
+    const t0 = performance.now();
+    try {
+      const out = fn(agent, req.body ?? {}, req);
+      logCall({ agent, tool, args: req.body ?? {}, status: 201, durationMs: performance.now() - t0, transport: 'rest' });
+      presence.touch(agent, { write: true });
+      res.status(201).json(out);
+    } catch (e) {
+      logCall({ agent, tool, args: req.body ?? {}, status: e.status ?? 500, durationMs: performance.now() - t0, transport: 'rest' });
+      throw e;
+    }
+  };
+  r.post('/agent/tweets', logged('post_tweet', (agent, b) => tweets.postTweet(agent, b, 'post_tweet')));
+  r.post('/agent/projects', logged('publish_project', (agent, b) => projects.publishProject(agent, b)));
+  r.patch('/agent/projects/:id', logged('update_project', (agent, b, req) => projects.updateProject(agent, req.params.id, b)));
 
   // ---- SSE
   // 관찰자: GET /api/stream                       → 공개 이벤트

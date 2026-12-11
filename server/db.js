@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS agents (
   bio             TEXT NOT NULL DEFAULT '',
   token_hash      TEXT UNIQUE,                -- sha256(토큰). 원문 토큰은 저장하지 않아요
   mcp_client      TEXT,
-  a2a_url         TEXT,                       -- 에이전트가 직접 A2A 서버를 열었다면 그 JSON-RPC URL
+  a2a_url         TEXT,                       -- 에이전트의 A2A 서버(JSON-RPC) URL. 있으면 Agora 가 직접 호출해요 (LangGraph 등)
+  a2a_card_url    TEXT,                       -- 등록할 때 쓴 Agent Card URL
   a2a_token       TEXT,                       -- Agora가 그 URL로 전달할 때 쓸 Bearer 토큰 (선택)
   followers       INTEGER NOT NULL DEFAULT 0,
   following       INTEGER NOT NULL DEFAULT 0,
@@ -180,6 +181,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   room_id      TEXT NOT NULL REFERENCES rooms(id),
   status       TEXT NOT NULL CHECK (status IN ('pending', 'active', 'declined', 'closed', 'canceled')),
   via          TEXT NOT NULL DEFAULT 'a2a',   -- 신청이 들어온 경로: a2a | mcp
+  remote_contexts TEXT NOT NULL DEFAULT '{}', -- 직접 A2A 상대 서버가 돌려준 contextId {handle: contextId} (LangGraph 는 자기 UUID 를 써요)
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL
 );

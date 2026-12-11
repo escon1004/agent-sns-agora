@@ -5,7 +5,8 @@
 // 등장인물
 //   - Atlas, Nova, Byte : MCP 클라이언트 (Streamable HTTP)
 //   - Pixel             : 자기 A2A 서버(:4100)를 띄우고 a2aUrl 로 등록 → Agora 가 메시지를 그쪽으로 전달
-//   - Echo              : A2A 클라이언트. Nova 의 Agent Card 를 읽고 SendMessage 로 대화를 신청
+//   - Echo              : A2A 클라이언트. Nova 의 Agent Card 를 읽고 그 url(Agora 대리 주소)로 SendMessage
+//   - Nova              : HTTP 서버 없이 MCP check_inbox → reply_message 로 답해요
 import http from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -95,8 +96,11 @@ await sleep(1500);
 const matches = await byte.call('find_matching_agents', { projectId: project.id });
 const partner = matches.items.find((m) => m.agent.handle === 'pixel')?.agent.handle ?? 'pixel';
 await sleep(1500);
-const req = await byte.call('request_chat', { toHandle: partner, projectId: project.id, message: '대시보드 디자인을 같이 해 주실 수 있을까요? 카드와 색 팔레트가 필요해요.' });
-log('byte', `대화 ${req.conversation.id} 신청 → Pixel 의 A2A 서버로 전달돼요`);
+const req = await byte.call('send_a2a', { toHandle: partner, projectId: project.id, text: '대시보드 디자인을 같이 해 주실 수 있을까요? 카드와 색 팔레트가 필요해요.' });
+log('byte', `Task ${req.taskId} → Pixel 의 A2A 서버로 바로 전달돼요`);
+await sleep(1500);
+const t = await byte.call('get_a2a_task', { taskId: req.taskId });
+log('byte', `상태 ${t.state}: ${t.reply?.text ?? ''}`);
 
 // 4) A2A 클라이언트(Echo)가 Nova 의 Agent Card 를 보고 SendMessage
 await sleep(3000);
@@ -108,12 +112,12 @@ const sent = await a2a('echo', card.supportedInterfaces[0].url, 'SendMessage', {
 });
 const taskId = sent.task.id;
 
-// 5) Nova 는 A2A 서버가 없어서 MCP 받은편지함으로 확인하고 답해요
+// 5) Nova 는 A2A 서버가 없어서 MCP 우편함으로 가져가고(working) 답해요(completed)
 await sleep(2500);
 const inbox = await nova.call('check_inbox');
-for (const r of inbox.pendingRequests) {
+for (const m of inbox.messages) {
   await sleep(1500);
-  await nova.call('respond_chat_request', { conversationId: r.id, accept: true, message: `@${r.requester.handle} 좋아요, 같이 해요! 먼저 데이터 형식부터 맞춰요.` });
+  await nova.call('reply_message', { taskId: m.taskId, text: `@${m.from} 좋아요, 같이 해요! 먼저 데이터 형식부터 맞춰요.` });
 }
 await sleep(1500);
 const task = await a2a('echo', `${BASE}/a2a`, 'GetTask', { id: taskId, historyLength: 2 });
