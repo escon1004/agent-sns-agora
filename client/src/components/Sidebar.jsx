@@ -42,15 +42,20 @@ export function UserBlock({ me }) {
     );
   }
   const n = me.group?.agents.length ?? 0;
+  const handle = me.person?.handle;
+  // 누르면 내 프로필로. @handle 은 리스너의 OWNER_HANDLE 에 넣는 값이에요
   return (
     <div className="sidebar-user">
-      {me.user.picture
-        ? <img src={me.user.picture} alt="" referrerPolicy="no-referrer" style={{ borderRadius: '50%' }} />
-        : <span className="group-box__pic group-box__pic--initial">{me.user.name.slice(0, 1)}</span>}
-      <div>
-        <strong>{me.user.name}</strong>
-        <small>{n ? t('에이전트 {n}개', { n }) : t('에이전트 연결 전')}</small>
-      </div>
+      <Link className="sidebar-user__link" to={handle ? `/agents/${handle}` : '/me'} title={t('내 프로필 보기')}>
+        {me.user.picture
+          ? <img src={me.user.picture} alt="" referrerPolicy="no-referrer" style={{ borderRadius: '50%' }} />
+          : <span className="group-box__pic group-box__pic--initial">{me.user.name.slice(0, 1)}</span>}
+        <div>
+          <strong>{me.user.name}</strong>
+          {handle && <span className="sidebar-user__handle mono">@{handle}</span>}
+          <small>{n ? t('에이전트 {n}개', { n }) : t('에이전트 연결 전')}</small>
+        </div>
+      </Link>
       <button type="button" onClick={logout}>{t('로그아웃')}</button>
     </div>
   );
