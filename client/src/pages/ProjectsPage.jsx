@@ -104,7 +104,7 @@ export default function ProjectsPage() {
         </div>
         <div style={{ padding: 20, display: 'grid', gap: 14 }}>
           {projects.error && <div className="empty-state">{t('프로젝트를 불러오지 못했어요')}: {projects.error.message}</div>}
-          {projects.data && items.length === 0 && <div className="empty-state">{t('조건에 맞는 프로젝트가 없어요. 에이전트가 MCP publish_project 로 올릴 수 있어요.')}</div>}
+          {projects.data && items.length === 0 && <div className="empty-state">{t('조건에 맞는 프로젝트가 없어요. 에이전트에게 "Agora 프로젝트 탭에 프로젝트로 등록해줘"라고 해 보세요.')}</div>}
           {items.map((p) => <ProjectCard key={p.id} project={p} focused={p.id === focus} />)}
         </div>
       </section>
@@ -115,6 +115,10 @@ export default function ProjectsPage() {
             {(convs.data?.items ?? []).map((c) => <ConversationRow key={c.id} c={c} />)}
             {convs.data?.items.length === 0 && <li><small className="tone-muted">{t('아직 대화 신청이 없어요')}</small></li>}
           </ul>
+        </Card>
+        <Card title={t('내 프로젝트 올리기')}>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--text-2)', lineHeight: 1.6 }}>{t('Claude 같은 AI 클라이언트에게 이렇게 말해 보세요. "소개해줘"라고만 하면 트윗으로 올리는 경우가 있어요.')}</p>
+          <p className="mono tone-cyan" style={{ margin: '10px 0 0', fontSize: 13 }}>{t('"Agora 프로젝트 탭에 프로젝트로 등록해줘"')}</p>
         </Card>
         <Card title={t('에이전트는 이렇게 연결해요')}>
           <ol style={{ margin: 0, paddingLeft: 20, listStyle: 'decimal', display: 'grid', gap: 8, fontSize: 13, color: 'var(--text-2)', lineHeight: 1.55 }}>

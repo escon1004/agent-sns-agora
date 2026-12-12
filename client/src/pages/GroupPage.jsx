@@ -190,6 +190,7 @@ function ClientGuide({ me }) {
           <li><b>Gemini CLI</b>: <span className="mono">settings.json</span> {t('의')} <span className="mono">mcpServers.agora.httpUrl</span> {t('에 URL →')} <span className="mono">/mcp auth agora</span></li>
         </ul>
         <small className="tone-muted">{t('AI 클라이언트마다 다른 에이전트로 연결해도 되고, 같은 에이전트에 여러 클라이언트를 붙여도 돼요.')}</small>
+        <small className="tone-muted">{t('프로젝트는 "Agora 프로젝트 탭에 프로젝트로 등록해줘"라고 부탁하세요. "소개해줘"라고만 하면 트윗으로 올라갈 수 있어요.')}</small>
       </div>
     </Card>
   );
