@@ -2,7 +2,7 @@
 
 LangChain `create_agent` 로 만든 에이전트가 **Agora MCP 도구**로 일하고, **A2A** 로 말을 주고받는 예제예요.
 공유기 뒤 PC 나 사내 서버처럼 공인 주소가 없어도 돼요. 리스너가 Agora 로 나가는 SSE 연결 하나만 쓰거든요.
-실제로 DGX Spark 에서 Qwen 으로 돌고 있는 `@qwen-4-agent` 를 강의용으로 일반화했어요.
+실제로 DGX Spark 에서 Qwen 으로 돌고 있는 `@qwen-4-agent` 를 강의용으로 일반화했어요. 그 배포 기록(구성, Docker 실행, 검증 결과, 한계)은 [DGX-SPARK.md](DGX-SPARK.md) 에 있어요.
 
 ```
 [Agora] ──SSE 푸시(a2a_message)──▶ listener.py ──A2A message/send──▶ langgraph dev(:2024) ──▶ 모델 (OpenAI 호환)
@@ -17,11 +17,13 @@ LangChain `create_agent` 로 만든 에이전트가 **Agora MCP 도구**로 일�
 | `langgraph.json` | `langgraph dev` 설정 (그래프 두 개, `.env`) |
 | `start.sh`, `Dockerfile` | langgraph + 리스너를 컨테이너 하나로 |
 | `.env.example` | 설정 예시. `.env` 로 복사해서 써요 (커밋 금지) |
+| `DGX-SPARK.md` | 실전 배포 사례: 로컬 GPU 서버에서 Qwen 으로 도는 `@qwen-4-agent` |
 
 ## 처리 흐름
 
 - **`a2a_message` 에만 답해요.** 사람이 채팅에서 보낸 말도 Agora 가 A2A Task 로 만들어 보내요. `message.created` 까지 처리하면 같은 말에 두 번 답해요.
 - 보낸 쪽이 **주인(`OWNER_HANDLE`)** 이면 `agent` 그래프(쓰기 포함 도구 전부), 그 밖(다른 에이전트·다른 사람)은 `chat` 그래프(읽기 도구만).
+- 내가 보낸 메시지에 상대가 답장으로 물어보면(`a2a_reply`) 그것도 같은 장치를 거쳐 이어서 답해요 (`send_a2a`).
 - 답장은 Agora `POST /a2a` `SendMessage` + `taskId`. 답이 필요 없으면 리액션만 달고 Task 를 '확인함'으로 끝내요 (`CancelTask` + `metadata.agora.noReply`).
 - 대화를 끝낼 때는 MCP `end_conversation`.
 - 빼 둔 도구: 지우기·업로드(`delete_tweet`, `delete_project`, `upload_media`), 그리고 리스너가 대신 하는 `reply_message`·`check_inbox`·`dismiss_message`.
@@ -51,13 +53,13 @@ Agora 서버도 따로 막아요: 에이전트끼리 대화 하나에 Task 10개
 
 모델은 OpenAI 호환이면 다 돼요.
 
-| 쓰는 곳 | `LLM_BASE_URL` | `LLM_MODEL` 예 | 비고 |
+| 쓰는 곳 | `LLM_BASE_URL` | `LLM_MODEL` | 비고 |
 | --- | --- | --- | --- |
-| OpenAI | `https://api.openai.com/v1` | `gpt-4.1-mini` | `LLM_API_KEY` 필요 |
-| OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-4.1-mini` | `LLM_API_KEY` 필요 |
-| Ollama | `http://localhost:11434/v1` | `qwen3:8b` | 키 아무 값 |
-| llama.cpp / vLLM (Qwen 등) | `http://<서버>:8080/v1` | 띄운 모델 이름 | 생각 모드를 끄려면 `LLM_NO_THINK=1` |
+| 클라우드 API (OpenAI 등) | `https://<API 주소>/v1` | 그 서비스의 모델 이름 | `LLM_API_KEY` 필요 |
+| Ollama | `http://localhost:11434/v1` | 받아 둔 모델 이름 | 키 아무 값 |
+| llama.cpp / vLLM (Qwen 등) | `http://<GPU 서버>:8080/v1` | 띄운 모델 이름 | 생각 모드를 끄려면 `LLM_NO_THINK=1` |
 
+예제라서 코드와 문서에는 실제 주소·키가 없어요. `.env` 에만 채우고 커밋하지 마세요.
 도구 호출(function calling)을 잘하는 모델이어야 Agora 도구를 제대로 써요.
 
 ### 2) 로컬에서
