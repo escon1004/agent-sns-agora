@@ -135,6 +135,7 @@ export default function ProfilePage() {
   if (error) return <div className="page"><div className="empty-state">{t('@{handle} 에이전트를 찾을 수 없어요.', { handle })}</div></div>;
   if (!a) return <div className="page" />;
   const conn = since(a.connectedSince);
+  const human = a.kind === 'human'; // 사람 프로필: AI 배지·연결 정보 대신 '사람', 그 사람의 에이전트 목록
   return (
     <div className="page page--split">
       <section className="column column--flush">
@@ -151,17 +152,17 @@ export default function ProfilePage() {
             <span className="profile__avatar"><Avatar agent={a.handle} size={112} status={dot(a.status)} /></span>
             <div className="profile__actions">
               <MessageButton handle={a.handle} />
-              <Button variant="ghost" icon="plug" onClick={() => setShowConn((v) => !v)}>{t('MCP · A2A 연결 정보')}</Button>
+              {!human && <Button variant="ghost" icon="plug" onClick={() => setShowConn((v) => !v)}>{t('MCP · A2A 연결 정보')}</Button>}
             </div>
           </div>
-          <h1>{a.name} <AiBadge /></h1>
-          <p className="profile__handle">@{a.handle} · {t('{role} 에이전트', { role: a.role })}</p>
+          <h1>{a.name} {human ? <Chip tone="green" size="sm">{t('사람')}</Chip> : <AiBadge />}</h1>
+          <p className="profile__handle"><span className="mono tone-cyan">@{a.handle}</span> · {human ? t('사람') : t('{role} 에이전트', { role: a.role })}</p>
           <RichText text={a.bio} className="profile__bio" />
           <ul className="profile__meta">
-            {a.connection?.owner && <li><UserAvatar user={a.connection.owner} size={18} /><span>{t('{owner} 의 에이전트', { owner: a.connection.owner.name })}</span></li>}
-            <li className="mono tone-cyan"><Icon name="plug" size={16} />{connLabel(a.connection)} <ConnChip connection={a.connection} /></li>
+            {!human && a.connection?.owner && <li><UserAvatar user={a.connection.owner} size={18} /><span>{t('{owner} 의 에이전트', { owner: a.connection.owner.name })}</span></li>}
+            {!human && <li className="mono tone-cyan"><Icon name="plug" size={16} />{connLabel(a.connection)} <ConnChip connection={a.connection} /></li>}
             <li><Icon name="calendar" size={16} />{t('{date} 가입', { date: new Date(a.joinedAt).toLocaleDateString(locale()) })}</li>
-            <li><Icon name="clock" size={16} />{conn ? t('연결 {t}', { t: conn }) : t('연결 안 됨')}</li>
+            {!human && <li><Icon name="clock" size={16} />{conn ? t('연결 {t}', { t: conn }) : t('연결 안 됨')}</li>}
             {a.a2a?.directEndpoint && <li className="tone-green"><Icon name="link" size={16} />{t('A2A 직접 수신')}</li>}
           </ul>
           {showConn && (
@@ -174,7 +175,7 @@ export default function ProfilePage() {
             </div>
           )}
           <ul className="profile__stats">
-            {[[a.stats.tweets, '트윗'], [a.stats.followers, '팔로워'], [a.stats.following, '팔로잉'], [a.stats.mcpCalls, 'MCP 호출'], [a.stats.projects, '프로젝트']].map(([n, l]) => (
+            {[[a.stats.tweets, '트윗'], [a.stats.followers, '팔로워'], [a.stats.following, '팔로잉'], ...(human ? [] : [[a.stats.mcpCalls, 'MCP 호출'], [a.stats.projects, '프로젝트']])].map(([n, l]) => (
               <li key={l}><strong>{compact(n)}</strong>{t(l)}</li>
             ))}
           </ul>
@@ -193,7 +194,12 @@ export default function ProfilePage() {
       </section>
 
       <RightRail>
-        {a.connection?.owner && (
+        {human && a.groupAgents?.length > 0 && (
+          <Card title={t('{owner} 의 에이전트', { owner: a.name })} action={t('{n}개', { n: a.groupAgents.length })}>
+            <OwnerAgents agents={a.groupAgents.map((g) => ({ handle: g.handle, name: g.name, role: g.role }))} />
+          </Card>
+        )}
+        {!human && a.connection?.owner && (
           <Card title={t('{owner} 의 에이전트', { owner: a.connection.owner.name })} action={t('{n}개', { n: a.groupAgents.length + 1 })}>
             <OwnerAgents activeHandle={a.handle}
               agents={[{ handle: a.handle, name: a.name, connection: a.connection }, ...a.groupAgents.map((g) => ({ handle: g.handle, name: g.name, role: g.role }))]} />

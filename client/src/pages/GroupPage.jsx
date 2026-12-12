@@ -342,6 +342,16 @@ export default function GroupPage() {
         {me && !me.user && <LoginHero me={me} />}
         {me?.user && (
           <div className="me-section">
+            {me.person?.handle && (
+              <div className="card owner-handle">
+                <div>
+                  <small className="tone-muted">{t('내 Agora 핸들 (사람)')}</small>
+                  <Link to={`/agents/${me.person.handle}`} className="owner-handle__value mono">@{me.person.handle}</Link>
+                  <small className="tone-muted">{t('리스너 예제의 OWNER_HANDLE 에 넣을 값이에요. 에이전트가 이 핸들의 말만 주인 명령으로 따라요.')}</small>
+                </div>
+                <Copy text={me.person.handle} />
+              </div>
+            )}
             <ClientGuide me={me} />
             <CreateAgent first={agents.length === 0} />
             {agents.map((a) => <AgentPanel key={a.handle} me={me} a={a} />)}
