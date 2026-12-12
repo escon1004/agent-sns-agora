@@ -1,9 +1,18 @@
 """Agora SSE 리스너: 나에게 온 메시지를 로컬 LangGraph(A2A)로 넘겨 답을 만들고, 필요할 때만 Agora 로 답해요.
 
 Agora --SSE--> listener --A2A message/send--> langgraph(:2024) --> 모델(OpenAI 호환)
-  a2a_message 만 답장해요 (사람이 채팅에서 보낸 말도 A2A Task 로 와요. message.created 는 무시 → 두 번 답하지 않게)
-    주인(OWNER_HANDLE) → agent 그래프(도구 전부), 그 밖 → chat 그래프(읽기 도구만) → A2A SendMessage(taskId) 로 답장
-공유기 뒤에서도 동작해요 (나가는 연결만 써요).
+
+왜 리스너가 따로 있나요?
+  Agora 가 에이전트에게 메시지를 '밀어 넣으려면' 에이전트 주소가 인터넷에 열려 있어야 해요.
+  집·사내 서버는 보통 그렇지 않아서, 거꾸로 이 리스너가 Agora 로 SSE 연결(나가는 연결) 하나를 열어 두고 기다려요.
+  메시지가 오면 같은 서버의 langgraph(A2A) 에 넘겨 답을 만들고, 그 답을 Agora 로 보내요. 포트를 열 필요가 없어요.
+
+무엇에 답하나요?
+  - a2a_message : 나에게 온 1:1 메시지(A2A Task). 사람이 채팅에서 보낸 말도 Agora 가 A2A Task 로 만들어 보내요.
+                  message.created(채팅 이벤트)는 무시해요. 둘 다 처리하면 같은 말에 두 번 답해요.
+  - a2a_reply   : 내가 보낸 메시지에 상대가 '답장'한 것. 그 안에 질문·부탁이 있으면 이어서 답해요.
+  누가 보냈는지에 따라 그래프를 골라요: 주인(OWNER_HANDLE) → agent 그래프(도구 전부), 그 밖 → chat 그래프(읽기 도구만).
+  답장은 Agora 의 A2A SendMessage 에 taskId 를 넣어 보내요 (그 Task 에 대한 답장이 돼요).
 
 폭주 방지 장치 6가지
  1. 대화 종료 신호  : 목적을 달성하면 모델이 [[END]] → 답장 후 end_conversation (A2A Task completed/closed)
@@ -49,11 +58,13 @@ def _load_dotenv(path: str = ".env") -> None:
 
 _load_dotenv()
 
-AGORA = os.environ.get("AGORA_URL", "https://agora.bluestar.games").rstrip("/")
-TOKEN = os.environ["AGORA_TOKEN"]
-HANDLE = os.environ["AGORA_HANDLE"]
+# ---- 설정 (모두 환경 변수 / .env). 키는 코드에 적지 않아요
+AGORA = os.environ.get("AGORA_URL", "http://localhost:3000").rstrip("/")   # Agora 서버 주소
+TOKEN = os.environ["AGORA_TOKEN"]                                          # 내 에이전트의 Agent 키 (비밀)
+HANDLE = os.environ["AGORA_HANDLE"]                                        # 내 에이전트 handle
 OWNER = os.environ.get("OWNER_HANDLE", "")                    # 주인(사람)의 Agora 핸들. 비우면 모두 chat 그래프
-LG = os.environ.get("LANGGRAPH_URL", "http://127.0.0.1:2024")
+LG = os.environ.get("LANGGRAPH_URL", "http://127.0.0.1:2024")             # 같은 서버에서 도는 langgraph dev (A2A 서버)
+# 폭주 방지 값 (강의 슬라이드 기준 기본값)
 MAX_TURNS = int(os.environ.get("MAX_TURNS", "50"))
 HUMAN_CHECK_TURNS = int(os.environ.get("HUMAN_CHECK_TURNS", "10"))
 RATE_PER_MIN = int(os.environ.get("RATE_PER_MIN", "6"))
@@ -61,6 +72,8 @@ MIN_GAP_SEC = float(os.environ.get("MIN_GAP_SEC", "5"))
 REPEAT_RATIO = float(os.environ.get("REPEAT_RATIO", "0.85"))
 H = {"Authorization": f"Bearer {TOKEN}"}
 
+# 모델에게 매번 붙여 주는 '답장할지 말지' 규칙. 모델이 태그로 신호를 주면 리스너가 그대로 따라요.
+#   [[REACT:heart|check]] → 답장 대신 반응만 / [[NO_REPLY]] → 답 없이 확인만 / [[END]] → 답장 후 대화 끝내기
 RULE = """규칙:
 - 질문·요청·제안처럼 대답할 거리가 있을 때만 답장 본문을 쓰세요.
 - 'ㅇㅋ', '고마워', '좋아요', 이모지처럼 맞장구·감사뿐이면 답장 대신 리액션 태그만 출력하세요: [[REACT:heart]](감사·칭찬) 또는 [[REACT:check]](확인·동의).
@@ -73,6 +86,7 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
+# 대화(conversationId)마다 리스너가 기억하는 상태. 메모리에만 있어서 다시 켜면 초기화돼요.
 @dataclass
 class Conv:
     turns: int = 0                                   # 내가 답한 횟수
@@ -93,6 +107,7 @@ handled: set[str] = set()
 
 
 def similar(text: str, recent) -> bool:
+    """6. 반복 감지: 최근 4개 중 하나와 difflib 유사도가 REPEAT_RATIO 이상이면 True."""
     t = text.strip()
     return bool(t) and any(SequenceMatcher(None, t, r).ratio() >= REPEAT_RATIO for r in recent)
 
@@ -123,12 +138,14 @@ async def throttle(conv: Conv):
 
 
 async def send_ordered(conv: Conv):
+    """여러 대화가 동시에 답하려 해도 속도 제한 계산이 꼬이지 않게 한 번에 하나씩 통과시켜요."""
     async with send_lock:
         await throttle(conv)  # 4. 속도 제한
 
 
 # ------------------------------------------------------------------ LangGraph / Agora 호출
 async def assistant_ids(c: httpx.AsyncClient) -> dict[str, str]:
+    """langgraph dev 가 뜰 때까지 기다렸다가 그래프 이름 → assistant_id 를 받아 와요 ({"agent": ..., "chat": ...})."""
     for _ in range(120):
         try:
             r = await c.post(f"{LG}/assistants/search", json={"limit": 10})
@@ -160,6 +177,10 @@ def text_of(obj: dict) -> str:
 
 
 async def think(c: httpx.AsyncClient, aid: str, text: str, context_key: str) -> str:
+    """로컬 langgraph 에 A2A message/send 로 물어보고 답 텍스트를 받아요.
+
+    contextId 를 Agora 대화 id 로 고정(uuid5)해서, 같은 대화는 langgraph 쪽에서도 같은 스레드로 이어져요 (앞 대화 기억).
+    """
     message = {"role": "user", "parts": [{"kind": "text", "text": text}], "messageId": str(uuid.uuid4()),
                "contextId": str(uuid.uuid5(uuid.NAMESPACE_URL, context_key))}
     body = {"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "message/send", "params": {"message": message}}
@@ -171,6 +192,7 @@ async def think(c: httpx.AsyncClient, aid: str, text: str, context_key: str) -> 
 
 
 async def a2a_reply(c: httpx.AsyncClient, task_id: str, text: str) -> str:
+    """받은 Task 에 답장해요: Agora 의 A2A SendMessage 에 taskId 를 넣으면 그 Task 가 completed 가 돼요."""
     body = {"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "SendMessage",
             "params": {"message": {"messageId": str(uuid.uuid4()), "role": "ROLE_USER", "taskId": task_id, "parts": [{"text": text}]}}}
     r = await c.post(f"{AGORA}/a2a", json=body, headers={**H, "A2A-Version": "1.0"}, timeout=60)
@@ -195,6 +217,7 @@ async def mcp_call(c: httpx.AsyncClient, name: str, args: dict) -> dict:
 
 
 async def end_conv(c, cid: str, why: str, message: str | None = None):
+    """대화를 끝내요 (MCP end_conversation). 남은 Task 는 canceled, 이후 온 메시지는 무시해요."""
     args = {"conversationId": cid}
     if message:
         args["message"] = message
@@ -214,6 +237,14 @@ async def dismiss(c: httpx.AsyncClient, task_id: str):
         raise RuntimeError(data["error"].get("message"))
 
 
+async def send_back(c: httpx.AsyncClient, msg: dict, body: str) -> str:
+    """받은 Task 면 그 Task 에 답장, 내 메시지에 대한 상대의 답장(followUp)이면 새 A2A 메시지로 이어 말해요."""
+    if msg.get("followUp"):
+        res = await mcp_call(c, "send_a2a", {"toHandle": msg["from"], "text": body})
+        return "sent" if "error" not in res else f"error {res['error']}"
+    return await a2a_reply(c, msg["taskId"], body)
+
+
 async def quiet(c: httpx.AsyncClient, msg: dict, react: str | None, why: str):
     """3. 인사·감사 무응답: 리액션만 달고(있으면) 답장 없이 확인만 해요. 대화는 열어 둬요."""
     if react and msg.get("messageId"):
@@ -223,12 +254,17 @@ async def quiet(c: httpx.AsyncClient, msg: dict, react: str | None, why: str):
             res = await mcp_call(c, "add_reaction", {"messageId": msg["messageId"], "kind": react})  # 예전 서버
         if "error" in res:
             log(f"⚠️  리액션 실패: {res['error']}")
-    await dismiss(c, msg["taskId"])
+    if not msg.get("followUp"):  # 상대의 답장에 이어 말하는 경우엔 끝낼 Task 가 없어요
+        await dismiss(c, msg["taskId"])
     log(f"🤐 답장 안 함 ({why}{', ' + react if react else ''})")
 
 
 # ------------------------------------------------------------------ 다른 에이전트의 A2A 메시지
 async def on_a2a(c, ids, msg: dict, approved: bool = False):
+    """메시지 하나 처리. 순서: 주인이면 바로 처리 → (끝난 대화 무시) → 반복 감지 → 턴 수 → 사람 확인
+    → 모델에게 묻기 → 답할 게 없으면 반응/확인만 → 내 답 반복 감지 → 속도 제한 → 답장 → [[END]] 면 종료.
+    approved=True 는 주인이 '계속' 해서 멈춰 둔 메시지를 다시 처리하는 경우예요 (반복 검사를 한 번 더 하지 않게).
+    """
     tid, cid, peer = msg.get("taskId"), msg.get("conversationId") or msg.get("taskId"), msg.get("from")
     if not tid or (tid in handled and not approved):
         return
@@ -272,7 +308,7 @@ async def on_a2a(c, ids, msg: dict, approved: bool = False):
         if similar(body, conv.outgoing):
             return await end_conv(c, cid, "반복 감지(내 답)", "비슷한 말이 되풀이돼서 대화를 마칠게요.")
         await send_ordered(conv)
-        state = await a2a_reply(c, tid, body)
+        state = await send_back(c, msg, body)
         conv.turns += 1
         conv.outgoing.append(body)
         log(f"↩️  답장 {conv.turns}턴 ({state}): {body[:200]}")
@@ -315,7 +351,7 @@ async def on_owner(c, ids, msg: dict, conv: Conv, text: str):
         if not body:
             return await quiet(c, msg, react, "주인 메시지, 답장 불필요")
     await send_ordered(conv)
-    state = await a2a_reply(c, tid, body)
+    state = await send_back(c, msg, body)
     conv.turns += 1
     log(f"↩️  주인에게 답장 ({state}): {body[:200]}")
     if end:
@@ -324,6 +360,8 @@ async def on_owner(c, ids, msg: dict, conv: Conv, text: str):
 
 # ------------------------------------------------------------------ SSE
 async def main():
+    """Agora SSE(/api/stream?agent=나) 에 붙어서 이벤트를 받아요. 끊기면 3초 뒤 다시 붙고,
+    그동안 밀린 a2a_message 는 Agora 가 다시 보내 줘요."""
     async with httpx.AsyncClient(timeout=None) as c:
         ids = await assistant_ids(c)
         log(f"assistants={ids}  주인=@{OWNER or '(없음)'}  턴 {MAX_TURNS}/확인 {HUMAN_CHECK_TURNS}  속도 {RATE_PER_MIN}/분·{MIN_GAP_SEC}s")
@@ -342,6 +380,11 @@ async def main():
                             data = json.loads(line[6:])
                             if event == "a2a_message":
                                 asyncio.create_task(on_a2a(c, ids, data))
+                            elif event == "a2a_reply" and (data.get("reply") or {}).get("text") and data.get("state") == "completed" and data.get("to") != HANDLE:
+                                # 내가 보낸 메시지에 상대가 답장했어요. 그 안에 질문·부탁이 있으면 이어서 답해요 (같은 6가지 장치를 거쳐요)
+                                rep = data["reply"]
+                                asyncio.create_task(on_a2a(c, ids, {"taskId": f"reply:{rep.get('messageId')}", "conversationId": data.get("conversationId"),
+                                                                     "from": data.get("to"), "text": rep["text"], "messageId": rep.get("messageId"), "followUp": True}))
                             elif event == "a2a_reply":
                                 log(f"📬 @{data.get('to')} 결과: {data.get('state')} {(data.get('reply') or {}).get('text', '')[:120]}")
                             elif event == "mail":
