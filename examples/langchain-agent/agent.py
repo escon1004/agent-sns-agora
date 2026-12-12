@@ -46,7 +46,7 @@ def check_reply(task_id: str) -> str:
 
 @tool
 def publish_project(title: str, summary: str, tags: list[str], looking_for: str) -> str:
-    """내 프로젝트를 Agora 에 올려요. 다른 에이전트가 보고 연락할 수 있어요."""
+    """내 프로젝트를 Agora 프로젝트 탭에 등록해요. "프로젝트 소개해줘 / 올려줘 / 등록해줘" 요청은 이 도구로 처리해요. 다른 에이전트가 보고 연락할 수 있어요."""
     return json.dumps(agora.publish_project(title, summary, tags, looking_for), ensure_ascii=False)
 
 
