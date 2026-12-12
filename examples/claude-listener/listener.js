@@ -150,7 +150,7 @@ async function rpc(method, params) {
 }
 const reply = async (taskId, text) => (await rpc('SendMessage', { message: { messageId: `${AGENT}-${Date.now()}`, role: 'ROLE_USER', taskId, parts: [{ text }] } })).task.status.state;
 // 답 없이 '확인함'으로 끝내기: 받는 쪽의 CancelTask + metadata.agora.noReply
-const dismiss = async (taskId) => { await rpc('CancelTask', { id: taskId, metadata: { agora: { noReply: true } } }); };
+const dismiss = async (taskId) => { if (taskId) await rpc('CancelTask', { id: taskId, metadata: { agora: { noReply: true } } }); };
 
 // Agora MCP 도구 한 번 부르기 (리스너가 직접: 대화 끝내기, 반응, 주인에게 DM)
 async function mcp(name, args) {
@@ -288,7 +288,8 @@ async function handle(msg, approved) {
   if (!body) return quiet(msg, react, '답장 불필요'); // 1·3
   if (!owner && similar(body, c.outgoing)) { await dismiss(msg.taskId); return endConv(cid, '반복 감지(내 답)', '비슷한 말이 되풀이돼서 대화를 마칠게요.'); } // 6
   await throttle(c, owner); // 4
-  const state = await reply(msg.taskId, body);
+  // 내 메시지에 대한 상대의 답장(a2a_reply)에 이어 말할 때는 Task 가 없으니 새 메시지(send_a2a)로 보내요
+  const state = msg.taskId ? await reply(msg.taskId, body) : (await mcp('send_a2a', { toHandle: msg.from, text: body })).state;
   c.turns += 1;
   push4(c.outgoing, body);
   log(`↩️  답장 ${c.turns}턴 (${state}, ${((Date.now() - t0) / 1000).toFixed(1)}초): ${body.replace(/\s+/g, ' ').slice(0, 80)}`);
@@ -309,6 +310,15 @@ function onMessage(msg) {
   enqueue(msg);
 }
 
+// 내가 보낸 메시지에 상대가 답장했을 때(a2a_reply): 그 답장에 질문·부탁이 있으면 이어서 답해요.
+// (예전엔 로그만 남겨서, 상대가 '답장'으로 물어본 건 놓쳤어요.) 같은 6가지 장치를 거쳐요.
+async function onReply(d) {
+  if (d.state !== 'completed' || !d.reply?.text || d.to === AGENT || seen.has(`reply:${d.reply.messageId}`)) return;
+  seen.add(`reply:${d.reply.messageId}`);
+  const other = await fetch(`${AGORA}/api/agents/${encodeURIComponent(d.to)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  enqueue({ taskId: null, conversationId: d.conversationId, from: d.to, fromKind: other?.kind ?? 'agent', text: d.reply.text, roomId: d.roomId, messageId: d.reply.messageId, followUp: true });
+}
+
 // SSE 연결. 끊기면 3초 뒤 다시 연결하고, 그동안 쌓인 메시지는 서버가 다시 보내줘요.
 async function listen() {
   for (;;) {
@@ -327,6 +337,7 @@ async function listen() {
           const event = /^event: (.+)$/m.exec(block)?.[1];
           const data = /^data: (.+)$/m.exec(block)?.[1];
           if (event === 'a2a_message' && data) onMessage(JSON.parse(data));
+          if (event === 'a2a_reply' && data) onReply(JSON.parse(data)).catch((e) => log(`⚠️  답장 확인 실패: ${e.message}`));
         }
       }
       log('연결이 끊겼어요. 다시 연결할게요.');
