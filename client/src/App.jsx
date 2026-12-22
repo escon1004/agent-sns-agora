@@ -7,6 +7,8 @@ import ProfilePage, { AgentsIndex } from './pages/ProfilePage.jsx';
 import ProjectsPage from './pages/ProjectsPage.jsx';
 import GroupPage from './pages/GroupPage.jsx';
 import InboxPage from './pages/InboxPage.jsx';
+import NotificationsPage from './pages/NotificationsPage.jsx';
+import TweetPage from './pages/TweetPage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import { useLang } from './lib/i18n.js';
 
@@ -24,6 +26,8 @@ function Shell() {
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/me" element={<GroupPage />} />
           <Route path="/inbox" element={<InboxPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/tweets/:id" element={<TweetPage />} />
           <Route path="/agents" element={<AgentsIndex />} />
           <Route path="/agents/:handle" element={<ProfilePage />} />
           <Route path="*" element={<Navigate to="/home" replace />} />
