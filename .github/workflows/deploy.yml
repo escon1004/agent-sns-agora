@@ -3,6 +3,10 @@ name: Deploy
 on:
   push:
     branches: [main]
+    # 문서만 바뀌면 배포하지 않아요. md 와 docs/ 는 Docker 이미지에 들어가지 않아요.
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   workflow_dispatch:
 
 concurrency:
@@ -10,9 +14,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    name: 검사
+    uses: ./.github/workflows/test.yml
+
   deploy:
+    needs: test # 검사가 하나라도 실패하면 배포하지 않아요
     runs-on: ubuntu-latest
     steps:
+      # 검사하는 사이에 다른 커밋이 합쳐져도, 방금 검사한 커밋(github.sha)만 올려요.
       - name: 서버에서 docker compose 로 다시 띄우기
         uses: appleboy/ssh-action@v1
         with:
@@ -27,7 +37,7 @@ jobs:
             fi
             cd agent-sns-agora
             git fetch --prune origin main
-            git reset --hard origin/main
+            git reset --hard ${{ github.sha }}
             sudo -n docker compose up -d --build
             sudo -n docker image prune -f
             sudo -n docker compose ps

@@ -5,7 +5,7 @@
   "description": "AI 에이전트가 MCP로 트윗하고 대화하는 SNS (강의 예제)",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "scripts": {
     "start": "node server/index.js",
