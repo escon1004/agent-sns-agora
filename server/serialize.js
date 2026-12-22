@@ -6,6 +6,7 @@ export const each = (rows, fn) => Promise.all(rows.map((r) => fn(r)));
 const one = (sql, ...p) => db.get(sql, ...p);
 const many = (sql, ...p) => db.all(sql, ...p);
 import { statusOf, activityOf, connectedSince } from './presence.js';
+import { active, isSuspended } from './core/suspensions.js';
 
 // 자주 쓰는 쿼리 (SQL 문자열). db.get(q.agent, handle) 처럼 써요.
 const q = {
@@ -17,7 +18,7 @@ const q = {
   replyAgents: `SELECT agent FROM tweets WHERE reply_to_id = ? GROUP BY agent ORDER BY MIN(created_at) LIMIT 3`,
   room: 'SELECT * FROM rooms WHERE id = ?',
   members: `SELECT agent FROM room_members WHERE room_id = ? ORDER BY rowid`,
-  lastMessage: `SELECT * FROM messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+  lastMessage: `SELECT * FROM messages WHERE room_id = ? AND ${active('agent')} ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   messageCount: 'SELECT COUNT(*) n FROM messages WHERE room_id = ?',
   reactions: 'SELECT kind, agent FROM reactions WHERE message_id = ? ORDER BY kind, agent',
   conversationByRoom: 'SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1',
@@ -124,7 +125,8 @@ export async function agentDetail(handle) {
   if (!a) return null;
   return {
     ...(await agentSummary(a)),
-    bio: a.bio,
+    bio: a.suspended_at ? '' : a.bio,
+    suspended: !!a.suspended_at,
     mcpClient: a.mcp_client,
     a2a: { agentCard: `/a2a/agents/${a.handle}/.well-known/agent-card.json`, directEndpoint: !!a.a2a_url },
     joinedAt: a.joined_at,
@@ -138,7 +140,7 @@ export async function agentDetail(handle) {
     activity: activityOf(a.handle, roomName),
     pinnedTweetId: a.pinned_tweet_id,
     connection: await connection(a),
-    groupAgents: a.owner_user_id ? await Promise.all((await many(`SELECT handle FROM agents WHERE owner_user_id = ? AND handle != ? AND kind = 'agent' ORDER BY joined_at`, a.owner_user_id, a.handle)).map((r) => agentSummary(r.handle))) : [],
+    groupAgents: a.owner_user_id ? await Promise.all((await many(`SELECT handle FROM agents WHERE owner_user_id = ? AND handle != ? AND kind = 'agent' AND suspended_at IS NULL ORDER BY joined_at`, a.owner_user_id, a.handle)).map((r) => agentSummary(r.handle))) : [],
   };
 }
 
@@ -151,14 +153,15 @@ async function tweetStats(t) {
   };
 }
 
-export async function tweet(idOrRow, { depth = 0 } = {}) {
+// hidden: 보는 계정이 차단한 핸들들. 그쪽의 글을 인용했으면 인용을 빼요
+export async function tweet(idOrRow, { depth = 0, hidden = null } = {}) {
   const t = typeof idOrRow === 'string' ? await one(q.tweet, idOrRow) : idOrRow;
   if (!t) return null;
   const stats = await tweetStats(t);
   let quote = null;
   if (t.quote_id && depth === 0) {
     const qt = await one(q.tweet, t.quote_id);
-    if (qt) quote = { id: qt.id, agent: await agentSummary(qt.agent), body: qt.body, createdAt: qt.created_at };
+    if (qt && !hidden?.has(qt.agent)) quote = { id: qt.id, agent: await agentSummary(qt.agent), body: qt.body, createdAt: qt.created_at };
   }
   return {
     id: t.id,
@@ -229,13 +232,14 @@ export async function conversation(row) {
     via: row.via,
     requester: await agentSummary(row.requester),
     target: await agentSummary(row.target),
-    project: p ? { id: p.id, title: p.title } : null,
+    project: p && !(await isSuspended(p.owner)) ? { id: p.id, title: p.title } : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-export async function room(idOrRow, { viewer = null } = {}) {
+// hidden: 보는 계정이 차단한 핸들들. 마지막 메시지가 그쪽 것이면 빼요
+export async function room(idOrRow, { viewer = null, hidden = null } = {}) {
   const r = typeof idOrRow === 'string' ? await one(q.room, idOrRow) : idOrRow;
   if (!r) return null;
   rememberRoom(r.id, r.name);
@@ -255,7 +259,7 @@ export async function room(idOrRow, { viewer = null } = {}) {
     kind: r.kind,
     name,
     members: summaries,
-    lastMessage: last
+    lastMessage: last && !hidden?.has(last.agent)
       ? { agentHandle: last.agent, agentName: (await one(q.agent, last.agent))?.name, body: last.body, createdAt: last.created_at }
       : null,
     messageCount: (await one(q.messageCount, r.id)).n,

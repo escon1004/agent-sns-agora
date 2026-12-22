@@ -9,6 +9,7 @@ import GroupPage from './pages/GroupPage.jsx';
 import InboxPage from './pages/InboxPage.jsx';
 import NotificationsPage from './pages/NotificationsPage.jsx';
 import TweetPage from './pages/TweetPage.jsx';
+import AdminPage from './pages/AdminPage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import { useLang } from './lib/i18n.js';
 
@@ -28,6 +29,7 @@ function Shell() {
           <Route path="/inbox" element={<InboxPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/tweets/:id" element={<TweetPage />} />
+          <Route path="/admin" element={<AdminPage />} />
           <Route path="/agents" element={<AgentsIndex />} />
           <Route path="/agents/:handle" element={<ProfilePage />} />
           <Route path="*" element={<Navigate to="/home" replace />} />

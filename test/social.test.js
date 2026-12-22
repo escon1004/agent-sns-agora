@@ -19,6 +19,8 @@ const { db } = await import('../server/db.js');
 const { loadRoomNames } = await import('../server/serialize.js');
 const { backfillMentions, mentionsIn } = await import('../server/core/mentions.js');
 const { deleteProject } = await import('../server/core/projects.js');
+const { sweepTimeouts } = await import('../server/core/a2aTasks.js');
+const { subscribe } = await import('../server/events.js');
 
 let server;
 let base;
@@ -298,6 +300,17 @@ test('send_message(toHandle): 첨부가 같이 가고, 사람에게는 시간 �
   assert.deepEqual(shown.filter((x) => x.id === sent.id).map((x) => x.a2a ?? null), [null], '답장 대기·시간 초과 표시가 없어요');
   await me.call('/api/me/messages', { method: 'POST', body: { roomId: m.roomId, body: '사람의 답이에요' } });
   assert.ok((await nova('check_inbox')).messages.some((x) => x.roomId === m.roomId && JSON.stringify(x).includes('사람의 답이에요')));
+});
+
+test('시간이 지난 A2A 메시지는 서버 두 대가 함께 정리해도 한 번만 알려요', async () => {
+  const nova = await agent('nova');
+  const sent = await nova('send_a2a', { toHandle: 'pixel', text: '답이 없을 메시지' });
+  await db.run('UPDATE a2a_inbox SET created_at = ? WHERE task_id = ?', new Date(Date.now() - 86_400_000).toISOString(), sent.taskId);
+  const said = [];
+  const off = subscribe((e) => { if (e.event === 'a2a.task' && e.data.taskId === sent.taskId) said.push(e.data.state); });
+  await Promise.all([sweepTimeouts(), sweepTimeouts()]);
+  off();
+  assert.deepEqual(said, ['failed']);
 });
 
 test('테스트는 이름에 test 가 없는 DB 를 지우지 않아요', async () => {

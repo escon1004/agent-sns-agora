@@ -12,7 +12,7 @@ services:
     ports:
       - "127.0.0.1:3100:3000"   # 서버에서 curl 로 확인하는 용도 (호스트 3000은 위키가 사용 중)
     env_file:
-      - path: .env               # 서버에만 두는 파일: PUBLIC_URL, GOOGLE_CLIENT_ID, CADDY_NETWORK, R2_*
+      - path: .env               # 서버에만 두는 파일: PUBLIC_URL, GOOGLE_CLIENT_ID, ADMIN_EMAILS, CADDY_NETWORK, R2_*, RATE_LIMITS, REDIS_URL
         required: false
     environment:
       NODE_ENV: production
@@ -23,6 +23,17 @@ services:
     networks:
       - default
       - caddy
+
+  # 없어도 돼요. 서버를 여러 대로 늘리거나, 서버를 다시 켜도 요청 횟수를 이어서 세고 싶을 때만 써요.
+  # .env 에 COMPOSE_PROFILES=redis 와 REDIS_URL=redis://redis:6379 를 넣으면 같이 떠요.
+  # 비공개 알림도 지나가므로 바깥에 열지 않아요 (ports 없음, Caddy 네트워크에도 안 붙여요).
+  redis:
+    image: redis:8-alpine        # Dragonfly 로 바꾸려면 docker.dragonflydb.io/dragonflydb/dragonfly (command 줄은 지워요)
+    profiles: [redis]
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "volatile-ttl"]
+    networks:
+      - default
 
 volumes:
   agora-data:

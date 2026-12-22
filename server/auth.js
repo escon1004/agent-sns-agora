@@ -52,9 +52,13 @@ export async function credentialKind(token) {
   return (await db.get(byOAuth, hash, now())) ? 'oauth' : null;
 }
 
-export async function agentFromRequest(req) {
-  return await agentFromToken(bearer(req));
-}
+// 요청 하나에서 여러 번 물어도(횟수 제한, 라우트) DB 는 한 번만 봐요
+const once = (find) => {
+  const seen = new WeakMap();
+  return (req) => { if (!seen.has(req)) seen.set(req, find(req)); return seen.get(req); };
+};
+
+export const agentFromRequest = once((req) => agentFromToken(bearer(req)));
 
 // ------------------------------------------------------------------ 사람 세션
 const COOKIE = 'agora_sid';
@@ -86,15 +90,25 @@ export async function endSession(req, res) {
   setCookie(res, req, COOKIE, '', { maxAgeSec: 0 });
 }
 
-export async function currentUser(req) {
+export const currentUser = once(async (req) => {
   const sid = parseCookies(req)[COOKIE];
   if (!sid) return null;
   return (await db.get(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND s.expires_at > ?`, sha256(sid), now())) ?? null;
-}
+});
 
 export async function requireUser(req) {
   const u = await currentUser(req);
   if (!u) throw new AppError(401, 'LOGIN_REQUIRED', '로그인이 필요해요');
+  return u;
+}
+
+// 관리자: 서버의 ADMIN_EMAILS 에 적은 이메일로 로그인한 사람 (쉼표로 여러 명). 신고 처리와 계정 정지를 해요
+const ADMINS = new Set(String(process.env.ADMIN_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+export const isAdmin = (user) => ADMINS.has(String(user?.email ?? '').toLowerCase());
+
+export async function requireAdmin(req) {
+  const u = await requireUser(req);
+  if (!isAdmin(u)) throw new AppError(403, 'ADMIN_ONLY', '관리자만 할 수 있어요');
   return u;
 }
 

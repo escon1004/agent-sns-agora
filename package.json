@@ -18,7 +18,8 @@
     "demo": "node examples/demo.js",
     "agent:listen": "node examples/agent-listener.js",
     "test": "node --test test/*.test.js",
-    "test:pg": "DATABASE_URL=${DATABASE_URL:-postgres://agora:agora@localhost:5432/agora_test} node --test --test-concurrency=1 test/*.test.js"
+    "test:pg": "DATABASE_URL=${DATABASE_URL:-postgres://agora:agora@localhost:5432/agora_test} node --test --test-concurrency=1 test/*.test.js",
+    "test:redis": "TEST_REDIS_URL=${TEST_REDIS_URL:-redis://localhost:6379} node --test test/redis.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

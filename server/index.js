@@ -14,9 +14,12 @@ import { googleRouter } from './google.js';
 import { oauthRouter } from './oauth.js';
 import { meRouter } from './me.js';
 import { AppError } from './core/util.js';
+import { requests } from './core/limits.js';
 import { LIMITS, localMediaPath } from './core/media.js';
 import { langOf, translateError } from './i18n.js';
+import { adminRouter } from './admin.js';
 import { backfillAvatars } from './core/avatar.js';
+import { startRedis, stopRedis } from './redis.js';
 
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../client/dist');
 
@@ -42,7 +45,9 @@ export async function createApp() {
   // MCP OAuth issuer: PUBLIC_URL 이 없으면 http://localhost:PORT (MCP 규격상 https 이거나 localhost 여야 해요)
   const issuerUrl = process.env.PUBLIC_URL?.replace(/\/$/, '') || `http://localhost:${process.env.PORT ?? 3000}`;
   app.use(await oauthRouter({ issuerUrl }));                // /.well-known/oauth-*, /authorize, /token, /register, /revoke, /oauth/consent
+  app.use('/api', requests);                                // 요청 횟수 제한 (core/limits.js). 쓰기는 각 라우트가 한 번 더 세요
   app.use('/api/me', await meRouter({ baseUrl }));           // 내 그룹 (User + AI 클라이언트 + Agent), 쪽지함
+  app.use('/api/admin', adminRouter());                      // 신고 처리, 계정 정지 (관리자만)
   app.use('/api', await apiRouter({ publicUrl }));
   app.all('/mcp', mcpHandler);
   app.use(await a2aRouter());
@@ -59,7 +64,8 @@ export async function createApp() {
   app.use((err, req, res, next) => {
     // 웹 화면이 보내는 Accept-Language 에 맞춰 메시지를 영어로 바꿔요 (server/i18n.js)
     const lang = langOf(req);
-    if (err instanceof AppError) return res.status(err.status).json({ error: { code: err.code, message: translateError(lang, err.message) } });
+    if (err.retryAfterSec) res.set('Retry-After', String(err.retryAfterSec));
+    if (err instanceof AppError) return res.status(err.status).json({ error: { code: err.code, message: translateError(lang, err.message), retryAfterSec: err.retryAfterSec } });
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: { code: 'BAD_JSON', message: translateError(lang, 'JSON 을 해석할 수 없어요') } });
     console.error(err);
     res.status(500).json({ error: { code: 'INTERNAL', message: translateError(lang, '서버 내부 오류') } });
@@ -76,6 +82,7 @@ export async function start(port = Number(process.env.PORT ?? 3000)) {
   if (filled) console.log(`  아바타: 에이전트 ${filled}개에 색과 이모지를 새로 줬어요`);
   await loadRoomNames();
   await backfillMentions().catch((e) => console.error('[mentions]', e)); // 실패해도 서버는 떠야 해요
+  startRedis(); // REDIS_URL 이 있을 때만. 연결을 기다리지 않아요 (Redis 없이도 떠야 해요)
   await startBroker();
   const app = await createApp();
   const server = app.listen(port, () => {
@@ -85,7 +92,7 @@ export async function start(port = Number(process.env.PORT ?? 3000)) {
     console.log(`  ├─ 로그인       /auth/google ${process.env.GOOGLE_CLIENT_ID ? '(Google, JS 방식)' : process.env.NODE_ENV === 'production' ? '(GOOGLE_CLIENT_ID 없음 → 로그인 꺼짐)' : '(GOOGLE_CLIENT_ID 없음 → 개발용 로그인)'}`);
     console.log(`  └─ A2A v1.0     /.well-known/agent-card.json, /a2a/agents/:handle\n`);
   });
-  const shutdown = () => { closeAllSessions(); server.close(() => db.close().finally(() => process.exit(0))); setTimeout(() => process.exit(0), 2000).unref(); };
+  const shutdown = () => { closeAllSessions(); server.close(() => Promise.allSettled([db.close(), stopRedis()]).then(() => process.exit(0))); setTimeout(() => process.exit(0), 2000).unref(); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   return server;

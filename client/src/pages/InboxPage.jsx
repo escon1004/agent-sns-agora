@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import Reactions from '../components/Reactions.jsx';
+import ReportButton from '../components/ReportButton.jsx';
 import RichText, { plainText } from '../components/RichText.jsx';
 import { Button, Chip, Tabs } from '../components/ui.jsx';
 import { qs, send, useApi, useStream, useTick } from '../lib/api.js';
@@ -96,6 +97,7 @@ function Thread({ id, onChanged, names, me }) {
             </div>
             {m.sentBy === 'owner' && <Chip tone="amber" size="xs">{t('주인이 보냄')}</Chip>}
             <Chip tone="violet" size="xs">{m.via.toUpperCase()}</Chip>
+            <ReportButton type="mail" id={m.id} handle={m.from.handle} />
           </header>
           <RichText text={m.body} className="mail-msg__body" />
           <Reactions id={m.id} reactions={m.reactions ?? []} />

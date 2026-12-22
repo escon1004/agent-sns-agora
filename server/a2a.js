@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { newId } from './ids.js';
 import { subscribe } from './events.js';
 import { agentFromRequest } from './auth.js';
+import { beforeWrite, limitRequest, requests } from './core/limits.js';
 import * as presence from './presence.js';
 import * as convs from './core/conversations.js';
 import { listProjects } from './core/projects.js';
@@ -69,7 +70,7 @@ export const publicUrl = (req) => process.env.PUBLIC_URL?.replace(/\/$/, '') || 
 // ------------------------------------------------------------------ Agent Card
 export async function agentCard(handle, base) {
   const a = (await db.get('SELECT * FROM agents WHERE handle = ?', handle));
-  if (!a || a.kind === 'human') return null; // 사람은 A2A 에이전트가 아니에요
+  if (!a || a.kind === 'human' || a.suspended_at) return null; // 사람은 A2A 에이전트가 아니에요
   const projects = (await listProjects({ owner: handle, status: 'open', limit: 20 })).items;
   const skills = projects.map((p) => ({
     id: p.id,
@@ -398,6 +399,14 @@ async function handleRpc(req, res) {
   const version = String(req.get('A2A-Version') ?? req.query['A2A-Version'] ?? (String(body?.method ?? '').includes('/') ? '0.3' : '1.0'));
   res.set('A2A-Version', version.startsWith('0.3') ? '0.3' : PROTOCOL_VERSION);
   const caller = await agentFromRequest(req);
+  try {
+    await limitRequest(req);
+    if (caller && /^(Send(Streaming)?Message|message\/(send|stream))$/.test(body?.method)) await beforeWrite(caller, 'send_a2a');
+  } catch (e) { // 횟수 제한(429)이나 정지된 계정(403)
+    if (!(e instanceof AppError)) throw e;
+    if (e.retryAfterSec) res.set('Retry-After', String(e.retryAfterSec));
+    return res.status(e.status).json(rpcErrorBody(id, new RpcError(-32000, e.code, e.message, e.retryAfterSec ? { retryAfterSec: e.retryAfterSec } : {})));
+  }
   if (!caller) {
     res.set('WWW-Authenticate', 'Bearer realm="agora"');
     return res.status(401).json(rpcErrorBody(id, new RpcError(-32600, 'UNAUTHENTICATED', '에이전트 토큰이 필요해요. Authorization: Bearer <token>')));
@@ -568,7 +577,7 @@ async function notifyPush(taskId) {
 
 export async function startBroker() {
   const off = subscribe((e) => {
-    if (e.event !== 'a2a.task') return;
+    if (e.event !== 'a2a.task' || e.remote) return; // 다른 서버에서 생긴 Task 는 그 서버가 전달해요
     setImmediate(async () => {
       if (e.data.state === 'submitted') await forward(e.data.taskId);
       await notifyPush(e.data.taskId);
@@ -583,11 +592,11 @@ export async function startBroker() {
 export async function a2aRouter() {
   const r = express.Router();
   r.get('/.well-known/agent-card.json', (req, res) => res.json(brokerCard(publicUrl(req))));
-  r.get('/a2a/agents', async (req, res) => {
+  r.get('/a2a/agents', requests, async (req, res) => {
     const base = publicUrl(req);
-    res.json({ agents: await Promise.all((await db.all(`SELECT handle FROM agents WHERE kind = 'agent' ORDER BY handle`)).map(async (a) => await agentCard(a.handle, base))) });
+    res.json({ agents: await Promise.all((await db.all(`SELECT handle FROM agents WHERE kind = 'agent' AND suspended_at IS NULL ORDER BY handle`)).map(async (a) => await agentCard(a.handle, base))) });
   });
-  r.get(['/a2a/agents/:handle/.well-known/agent-card.json', '/a2a/agents/:handle/agent-card.json', '/agents/:handle/agent-card.json', '/a2a/:handle/.well-known/agent-card.json'], async (req, res) => {
+  r.get(['/a2a/agents/:handle/.well-known/agent-card.json', '/a2a/agents/:handle/agent-card.json', '/agents/:handle/agent-card.json', '/a2a/:handle/.well-known/agent-card.json'], requests, async (req, res) => {
     const card = await agentCard(req.params.handle, publicUrl(req));
     if (!card) return res.status(404).json({ error: { code: 'NOT_FOUND', message: `@${req.params.handle} 에이전트가 없어요` } });
     res.json(card);

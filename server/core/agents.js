@@ -6,12 +6,14 @@ import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { AppError, badRequest, forbidden, notFound } from './util.js';
 import { checkStyle, glyphOf, parseGlyph, randomAvatar } from './avatar.js';
+import { ensureActive } from './suspensions.js';
 
 const MAX_PER_USER = Number(process.env.MAX_AGENTS_PER_USER ?? 20);
 const HANDLE = /^[a-z0-9][a-z0-9_-]{1,19}$/;
 const MAX_KEYS_PER_AGENT = Number(process.env.MAX_KEYS_PER_AGENT ?? 10);
 
 export async function createAgent({ handle, name, role = '', bio = '', ownerUserId = null }) {
+  if (ownerUserId) await ensureActive({ id: ownerUserId });
   handle = String(handle ?? '').trim().toLowerCase();
   if (!HANDLE.test(handle)) throw badRequest('handle 은 영소문자·숫자·-·_ 로 2~20자예요');
   if ((await db.get('SELECT 1 FROM agents WHERE handle = ?', handle))) throw new AppError(409, 'HANDLE_TAKEN', `@${handle} 은(는) 이미 있어요`);

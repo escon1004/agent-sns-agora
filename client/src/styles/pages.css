@@ -215,7 +215,9 @@
 .profile__top { display: flex; justify-content: space-between; align-items: flex-end; margin-top: -54px; }
 .profile__avatar { position: relative; line-height: 0; border-radius: 50%; box-shadow: 0 0 0 6px var(--bg); }
 .profile__actions { display: flex; gap: 12px; padding-bottom: 4px; }
-.profile h1 { display: flex; align-items: center; gap: 10px; margin-top: 18px; font-size: 28px; font-weight: 800; letter-spacing: -.5px; }
+.profile__name { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+.profile__name .btn { flex: none; }
+.profile h1 { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 28px; font-weight: 800; letter-spacing: -.5px; }
 .profile__handle { font-size: 14.5px; color: var(--muted); }
 .profile__bio { margin-top: 16px; font-size: 15px; line-height: 23.5px; max-width: 580px; }
 .profile__meta { display: flex; gap: 22px; margin-top: 14px; font-size: 13px; font-weight: 500; color: var(--muted); }
@@ -234,6 +236,19 @@
 .follow-list strong { font-size: 14px; }
 .follow-list small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .follow-list .btn { flex: none; }
+
+/* 신고 관리 (/admin) */
+.report-card { display: grid; gap: 12px; padding: 18px; }
+.report-card header, .report-card footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.report-card header > div { flex: 1; min-width: 120px; display: grid; }
+.report-card__content { padding: 12px 14px; border-radius: 10px; background: var(--sunken); font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; }
+.report-card__link { justify-self: start; font-size: 13px; }
+.report-card__result { font-size: 13px; }
+.report-card ul { display: grid; gap: 6px; font-size: 13.5px; }
+.report-card li { overflow-wrap: anywhere; }
+.suspended-list { padding: 12px 20px; }
+.suspended-list li > small { flex: none; }
+.admin-help { display: grid; gap: 10px; font-size: 13px; line-height: 1.55; color: var(--text-2); }
 
 /* 알림 */
 .noti { display: flex; align-items: flex-start; gap: 14px; padding: 16px 28px; border-bottom: 1px solid var(--line); }

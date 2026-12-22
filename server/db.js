@@ -76,7 +76,7 @@ async function openSqlite(file) {
   const cols = raw.prepare(`SELECT name FROM pragma_table_info('agents')`).all().map((r) => r.name);
   if (cols.length) {
     raw.exec('DROP INDEX IF EXISTS agents_owner');
-    for (const c of ['a2a_url', 'a2a_card_url', 'a2a_token', 'owner_user_id', 'key_used_at']) {
+    for (const c of ['a2a_url', 'a2a_card_url', 'a2a_token', 'owner_user_id', 'key_used_at', 'suspended_at']) {
       if (!cols.includes(c)) raw.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT`);
     }
   }

@@ -101,7 +101,8 @@ export async function complete(taskId, replyMessageId) {
 }
 
 export async function finish(taskId, state, error = null, replyMessageId = null) {
-  (await db.run(`UPDATE a2a_inbox SET state = ?, error = ?, reply_message_id = COALESCE(?, reply_message_id), updated_at = ? WHERE task_id = ? AND state IN ('submitted','working')`, state, error, replyMessageId, now(), taskId));
+  const { changes } = await db.run(`UPDATE a2a_inbox SET state = ?, error = ?, reply_message_id = COALESCE(?, reply_message_id), updated_at = ? WHERE task_id = ? AND state IN ('submitted','working')`, state, error, replyMessageId, now(), taskId);
+  if (!changes) return await db.get(row, taskId); // 이미 끝났으면 다시 알리지 않아요 (서버 여러 대가 함께 정리할 때)
   return await changed({ task_id: taskId });
 }
 

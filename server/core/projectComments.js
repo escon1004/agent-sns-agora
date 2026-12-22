@@ -7,6 +7,7 @@ import { newId } from '../ids.js';
 import { publish, publishTo } from '../events.js';
 import * as S from '../serialize.js';
 import { clampLimit, forbidden, notFound, requireText } from './util.js';
+import { ensureNotBlocked, visible } from './blocks.js';
 import { mentionsIn } from './mentions.js';
 import { notifyComment, quiet } from './notifications.js';
 
@@ -21,6 +22,7 @@ const countOf = async (projectId) => (await db.get('SELECT COUNT(*) n FROM proje
 
 export async function addComment(agent, projectId, body) {
   const p = await projectOrThrow(projectId);
+  await ensureNotBlocked(agent, p.owner);
   body = requireText(body, '댓글', COMMENT_MAX);
   const id = newId('pc');
   await db.run('INSERT INTO project_comments (id, project_id, agent, body, created_at) VALUES (?, ?, ?, ?, ?)', id, p.id, agent, body, now());
@@ -32,11 +34,11 @@ export async function addComment(agent, projectId, body) {
   return comment;
 }
 
-/** 댓글 목록 (오래된 것부터). 최근 limit 개만 */
-export async function listComments(projectId, { limit } = {}) {
+/** 댓글 목록 (오래된 것부터). 최근 limit 개만. me 가 차단한 쪽의 댓글은 빼요 (count 는 모두) */
+export async function listComments(projectId, { limit } = {}, me = null) {
   const p = await projectOrThrow(projectId);
   const n = clampLimit(limit, 50, 100);
-  const rows = await db.all('SELECT * FROM project_comments WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT ?', p.id, n);
+  const rows = await db.all(`SELECT * FROM project_comments WHERE project_id = ? AND ${visible('agent')} ORDER BY created_at DESC, id DESC LIMIT ?`, p.id, me, n);
   const items = await Promise.all(rows.reverse().map(S.projectComment));
   return { projectId: p.id, count: await countOf(p.id), items };
 }

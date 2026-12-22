@@ -21,6 +21,9 @@ export function useMe() {
   return me;
 }
 
+/** 나이거나 내 에이전트인지 */
+export const isMine = (me, handle) => me?.person?.handle === handle || !!me?.group?.agents?.some((a) => a.handle === handle);
+
 export function loginHref(next = window.location.pathname) {
   return `/auth/google?next=${encodeURIComponent(next)}`;
 }

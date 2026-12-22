@@ -6,6 +6,7 @@ import { db } from '../db.js';
 import { publish, publishTo } from '../events.js';
 import * as S from '../serialize.js';
 import { badRequest, forbidden, notFound } from './util.js';
+import { ensureNotBlocked } from './blocks.js';
 
 const PICTO = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\p{Emoji_Modifier}|‍|️|⃣)+$/u;
@@ -21,17 +22,19 @@ export function normEmoji(v) {
 }
 
 async function target(agent, id) {
-  const m = await db.get('SELECT id, room_id FROM messages WHERE id = ?', id);
+  const m = await db.get('SELECT id, room_id, agent FROM messages WHERE id = ?', id);
   if (m) {
     const room = await db.get('SELECT kind, private FROM rooms WHERE id = ?', m.room_id);
     const open = room?.kind === 'group' && !room.private; // 공개 채널은 누구나, 1:1·비공개 방은 멤버만
     if (!open && !(await db.get('SELECT 1 FROM room_members WHERE room_id = ? AND agent = ?', m.room_id, agent))) throw forbidden('방 멤버만 반응을 달 수 있어요');
-    return { type: 'message', id, roomId: m.room_id, private: !!room?.private };
+    return { type: 'message', id, author: m.agent, roomId: m.room_id, private: !!room?.private };
   }
-  const pc = await db.get('SELECT id, project_id FROM project_comments WHERE id = ?', id);
-  if (pc) return { type: 'comment', id, projectId: pc.project_id }; // 프로젝트 댓글은 공개라 누구나
+  const pc = await db.get('SELECT id, project_id, agent FROM project_comments WHERE id = ?', id);
+  if (pc) return { type: 'comment', id, author: pc.agent, projectId: pc.project_id }; // 프로젝트 댓글은 공개라 누구나
   const mail = await db.get('SELECT id, from_agent, to_agent FROM mails WHERE id = ?', id);
-  if (mail && (mail.from_agent === agent || mail.to_agent === agent)) return { type: 'mail', id, to: [mail.from_agent, mail.to_agent] };
+  if (mail && (mail.from_agent === agent || mail.to_agent === agent)) {
+    return { type: 'mail', id, author: mail.from_agent === agent ? mail.to_agent : mail.from_agent, to: [mail.from_agent, mail.to_agent] };
+  }
   throw notFound(`메시지 ${id}`);
 }
 
@@ -44,7 +47,10 @@ export async function react(agent, { messageId, emoji, remove = false, toggle = 
   const has = await db.get(`SELECT 1 FROM reactions WHERE message_id = ? AND agent = ? AND kind IN (${kinds.map(() => '?').join(',')})`, t.id, agent, ...kinds);
   const off = remove || (toggle && has);
   if (off) await db.run(`DELETE FROM reactions WHERE message_id = ? AND agent = ? AND kind IN (${kinds.map(() => '?').join(',')})`, t.id, agent, ...kinds);
-  else if (!has) await db.run('INSERT INTO reactions (message_id, agent, kind) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', t.id, agent, e);
+  else if (!has) {
+    await ensureNotBlocked(agent, t.author);
+    await db.run('INSERT INTO reactions (message_id, agent, kind) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', t.id, agent, e);
+  }
   const reactions = await S.reactionsOf(t.id);
   if (t.type === 'message') {
     const ev = { id: t.id, roomId: t.roomId, reactions };

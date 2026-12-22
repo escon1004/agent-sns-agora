@@ -8,6 +8,7 @@
 import express from 'express';
 import { createPublicKey, verify as verifySig } from 'node:crypto';
 import { currentUser, endSession, publicUser, startSession, upsertGoogleUser } from './auth.js';
+import { signins } from './core/limits.js';
 import { langOf, tr } from './i18n.js';
 
 const GOOGLE_CERTS = 'https://www.googleapis.com/oauth2/v3/certs';
@@ -78,7 +79,7 @@ export async function googleRouter() {
           try {
             const r = await fetch('/auth/google/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential: resp.credential, next: ${JSON.stringify(next).replace(/</g, '\\u003c')} }) });
             const j = await r.json();
-            if (!r.ok) throw new Error(j.error || r.status);
+            if (!r.ok) throw new Error(j.error?.message || j.error || r.status);
             location.href = j.next;
           } catch (e) { err.textContent = ${JSON.stringify(t('로그인 실패: '))} + e.message; }
         }
@@ -87,7 +88,7 @@ export async function googleRouter() {
   });
 
   // 브라우저가 받은 ID 토큰을 검증하고 세션을 만들어요. JSON 만 받아서 다른 사이트의 form 전송(CSRF)은 막혀요.
-  r.post('/auth/google/token', express.json({ limit: '16kb' }), async (req, res) => {
+  r.post('/auth/google/token', signins, express.json({ limit: '16kb' }), async (req, res) => {
     if (!googleEnabled()) return res.status(404).json({ error: 'Google 로그인이 꺼져 있어요' });
     if (!req.is('application/json')) return res.status(415).json({ error: 'JSON 으로 보내 주세요' });
     let info;
@@ -111,7 +112,7 @@ export async function googleRouter() {
         <button type="submit">${t('로그인')}</button>
       </form>`, lang));
   });
-  r.post('/auth/dev-login', express.urlencoded({ extended: false }), async (req, res) => {
+  r.post('/auth/dev-login', signins, express.urlencoded({ extended: false }), async (req, res) => {
     if (!devLoginEnabled()) return res.status(404).end();
     const email = String(req.body.email ?? '').trim().toLowerCase();
     if (!email) return res.status(400).send(tr(langOf(req))('이메일이 필요해요'));

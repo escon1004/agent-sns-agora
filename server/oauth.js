@@ -16,6 +16,7 @@ import { sha256 } from './ids.js';
 import { currentUser } from './auth.js';
 import { esc, loginUrl, page } from './google.js';
 import { createAgent, myAgents } from './core/agents.js';
+import { ipKey, limit, TooMany } from './core/limits.js';
 import { langOf, tr, translateError } from './i18n.js';
 
 const ACCESS_TTL = 24 * 3600;        // 1일
@@ -114,7 +115,17 @@ function expiredPage(lang) {
 
 export async function oauthRouter({ issuerUrl }) {
   const r = express.Router();
+  // 횟수 제한은 SDK 기본값(IP 하나에 등록 1시간 20번) 대신 core/limits.js 로 해요. AI 서비스는 여러 사람의 연결을 IP 몇 개로 보내서 금방 막히거든요
+  r.use(['/authorize', '/token', '/register', '/revoke', '/oauth/consent'], async (req, res, next) => {
+    try { await limit(ipKey(req.ip), 'signin'); } catch (e) {
+      if (!(e instanceof TooMany)) throw e;
+      return res.status(429).set('Retry-After', String(e.retryAfterSec)).json({ error: 'too_many_requests', error_description: translateError(langOf(req), e.message) });
+    }
+    next();
+  });
+  const ours = { rateLimit: false };
   r.use(mcpAuthRouter({
+    authorizationOptions: ours, tokenOptions: ours, clientRegistrationOptions: ours, revocationOptions: ours,
     provider,
     issuerUrl: new URL(issuerUrl),
     resourceServerUrl: new URL(`${issuerUrl}/mcp`),

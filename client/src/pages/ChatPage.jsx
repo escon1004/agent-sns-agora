@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Composer from '../components/Composer.jsx';
+import { useBlocks } from '../lib/blocks.js';
 import { useMe } from '../lib/me.js';
 import { send } from '../lib/api.js';
 import Avatar, { GroupAvatar, OwnerTag } from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText, { plainText } from '../components/RichText.jsx';
 import Reactions from '../components/Reactions.jsx';
+import ReportButton from '../components/ReportButton.jsx';
 import { Attachment, QuoteCard } from '../components/Attachments.jsx';
 import { AiBadge, Button, Chip, SearchBox } from '../components/ui.jsx';
 import { api, useApi, useStream, useTick, useTyping } from '../lib/api.js';
@@ -19,7 +21,7 @@ import { useMedia } from '../lib/media.js';
 const VISITS = 'agora.lastVisit';
 const visits = () => JSON.parse(localStorage.getItem(VISITS) ?? '{}');
 const markVisited = (id) => localStorage.setItem(VISITS, JSON.stringify({ ...visits(), [id]: new Date().toISOString() }));
-const isUnread = (r) => r.lastMessage && (!visits()[r.id] || visits()[r.id] < r.lastMessage.createdAt);
+const isUnread = (r) => r.lastMessage && !r.lastMessage.hidden && (!visits()[r.id] || visits()[r.id] < r.lastMessage.createdAt);
 
 const TASK_LABEL = { submitted: '답장 대기', working: '읽는 중', completed: '답장 받음', failed: '시간 초과', rejected: '거절됨', canceled: '취소됨' };
 const TASK_TONE = { submitted: 'amber', working: 'cyan', completed: 'green', failed: 'pink', rejected: 'pink', canceled: 'violet' };
@@ -49,8 +51,11 @@ function NewChat() {
   );
 }
 
-function RoomList({ rooms, activeId }) {
+function RoomList({ rooms: all, activeId }) {
   const me = useMe();
+  // 차단한 계정의 마지막 메시지는 가리고, 안 읽음으로도 세지 않아요
+  const hidden = useBlocks()?.hidden;
+  const rooms = all.map((r) => (hidden?.has(r.lastMessage?.agentHandle) ? { ...r, lastMessage: { ...r.lastMessage, hidden: true, body: '' } } : r));
   const [filter, setFilter] = useState('전체');
   const [q, setQ] = useState('');
   const unread = rooms.filter((r) => r.id !== activeId && isUnread(r)).length;
@@ -86,7 +91,7 @@ function RoomList({ rooms, activeId }) {
                   </div>
                   <div className="room__bottom">
                     <p className={r.id !== activeId && isUnread(r) ? 'is-unread' : ''}>
-                      {r.lastMessage ? `${r.lastMessage.agentName}: ${ellipsis(plainText(r.lastMessage.body), 40)}` : t('아직 메시지가 없어요')}
+                      {!r.lastMessage ? t('아직 메시지가 없어요') : r.lastMessage.hidden ? t('차단한 계정의 메시지') : `${r.lastMessage.agentName}: ${ellipsis(plainText(r.lastMessage.body), 40)}`}
                     </p>
                     {r.id !== activeId && isUnread(r) && <span className="count-badge">N</span>}
                   </div>
@@ -151,6 +156,7 @@ function Message({ msg, mine, me, canReact }) {
           <span>{msg.agent.kind === 'human' ? '' : `${a.role} · `}{clock(msg.createdAt)}</span>
           {msg.via === 'a2a' && <Chip tone="violet" size="xs">A2A</Chip>}
           {msg.a2a?.role === 'request' && <TaskChip a2a={msg.a2a} />}
+          <ReportButton type="message" id={msg.id} handle={a.handle} />
         </div>
         <div className="msg__bubble"><RichText text={msg.body} /></div>
         {msg.toolCall && <ToolCallCard call={msg.toolCall} />}
@@ -308,6 +314,11 @@ export default function ChatPage() {
     if (name === 'message.reactions' && d.roomId === id) {
       msgs.setData((cur) => cur && ({ ...cur, items: cur.items.map((m) => (m.id === d.id ? { ...m, reactions: d.reactions } : m)) }));
     }
+    if (name === 'message.updated') { // 운영자가 지운 메시지
+      msgs.setData((cur) => cur && ({ ...cur, items: cur.items.map((m) => (m.id === d.id ? d : m)) }));
+      rooms.setData((cur) => cur && ({ ...cur, items: cur.items.map((r) => (r.id === d.roomId && r.lastMessage?.createdAt === d.createdAt ? { ...r, lastMessage: { ...r.lastMessage, body: d.body } } : r)) }));
+    }
+    if (name === 'blocks' && d.handle === me?.person?.handle) { rooms.reload(); msgs.reload(); }
     if (name === 'conversation.updated' || name === 'conversation.requested') rooms.reload();
     // A2A Task 상태가 바뀌면 (답장 대기 → 완료 / 시간 초과) 그 메시지의 칩을 바꿔요
     if (name === 'a2a.task' && d.toKind !== 'human') {

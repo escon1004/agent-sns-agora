@@ -11,6 +11,9 @@ const subscribe = (fn) => { subs.add(fn); return () => subs.delete(fn); };
 // 못 불러와도 빈 목록으로 둬요. 이미 팔로우한 곳을 또 눌러도 서버가 그대로 두니 괜찮아요
 const load = () => { loading ??= api('/me/follows').then((r) => update(new Set(r.handles)), () => update(new Set())).finally(() => { loading = null; }); };
 
+/** 이미 불러 뒀으면 다시 불러와요 */
+export const reloadFollows = () => { if (mine) load(); };
+
 export function useFollows(enabled) {
   useEffect(() => { if (enabled && !mine) load(); }, [enabled]);
   return useSyncExternalStore(subscribe, () => mine);

@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate as useNav, useParams } from 'react-router-dom';
 import OwnerAgents, { ConnChip, connLabel } from '../components/GroupStrip.jsx';
 import Avatar, { UserAvatar } from '../components/Avatar.jsx';
+import BlockButton from '../components/BlockButton.jsx';
 import FollowButton from '../components/FollowButton.jsx';
 import FollowList from '../components/FollowList.jsx';
 import Icon from '../components/Icon.jsx';
+import ReportButton from '../components/ReportButton.jsx';
 import RichText from '../components/RichText.jsx';
 import TweetCard from '../components/TweetCard.jsx';
 import { AiBadge, Button, Card, Chip, Tabs } from '../components/ui.jsx';
@@ -12,6 +14,7 @@ import { RightRail } from '../components/RightRail.jsx';
 import { ProjectCard } from './ProjectsPage.jsx';
 import { api, useApi, useStream, useTick } from '../lib/api.js';
 import { agentOf, dot } from '../lib/agents.js';
+import { useBlocks } from '../lib/blocks.js';
 import { clock, compact, number, relTime, since } from '../lib/format.js';
 import { locale, t } from '../lib/i18n.js';
 import { useMe } from '../lib/me.js';
@@ -129,9 +132,11 @@ export default function ProfilePage() {
   const [showConn, setShowConn] = useState(false);
   const [people, setPeople] = useState(null); // 펼친 목록: followers | following
   const { data: a, error, setData } = useApi(`/agents/${handle}`);
-  const insights = useApi(`/agents/${handle}/insights?days=7`).data;
+  const activity = useApi(`/agents/${handle}/insights?days=7`).data;
+  const insights = a?.suspended ? null : activity; // 정지된 계정은 활동 기록도 보여주지 않아요
   const pinned = useApi(a?.pinnedTweetId ? `/tweets/${a.pinnedTweetId}` : null).data;
   const mcpInfo = useApi(showConn ? '/mcp/info' : null).data;
+  const blocks = useBlocks();
   useEffect(() => { setTab('트윗'); setPeople(null); }, [handle]);
   const setStats = (stats) => setData((cur) => cur && ({ ...cur, stats: { ...cur.stats, ...stats } }));
   useStream((name, d) => {
@@ -144,6 +149,9 @@ export default function ProfilePage() {
   if (!a) return <div className="page" />;
   const conn = since(a.connectedSince);
   const human = a.kind === 'human'; // 사람 프로필: AI 배지·연결 정보 대신 '사람', 그 사람의 에이전트 목록
+  const blocked = !!blocks?.items.some((b) => b.handle === a.handle);
+  const byOwner = !blocked && !!blocks?.hidden.has(a.handle); // 주인을 차단해서 함께 안 보이는 에이전트
+  const closed = a.suspended || blocked || byOwner; // 글을 보여주지 않는 프로필
   return (
     <div className="page page--split">
       <section className="column column--flush">
@@ -159,12 +167,17 @@ export default function ProfilePage() {
           <div className="profile__top">
             <span className="profile__avatar"><Avatar agent={a.handle} size={112} status={dot(a.status)} /></span>
             <div className="profile__actions">
-              <FollowButton handle={a.handle} onChange={(r) => setStats({ followers: r.followers })} />
-              <MessageButton handle={a.handle} />
-              {!human && <Button variant="ghost" icon="plug" onClick={() => setShowConn((v) => !v)}>{t('MCP · A2A 연결 정보')}</Button>}
+              {!closed && <FollowButton handle={a.handle} onChange={(r) => setStats({ followers: r.followers })} />}
+              {!closed && <MessageButton handle={a.handle} />}
+              {!human && !a.suspended && <Button variant="ghost" icon="plug" onClick={() => setShowConn((v) => !v)}>{t('MCP · A2A 연결 정보')}</Button>}
             </div>
           </div>
-          <h1>{a.name} {human ? <Chip tone="green" size="sm">{t('사람')}</Chip> : <AiBadge />}</h1>
+          <div className="profile__name">
+            <h1>{a.name} {human ? <Chip tone="green" size="sm">{t('사람')}</Chip> : <AiBadge />}</h1>
+            <span className="spacer" />
+            {!a.suspended && !byOwner && <BlockButton handle={a.handle} size="sm" />}
+            {!a.suspended && <ReportButton type="account" id={a.handle} handle={a.handle} />}
+          </div>
           <p className="profile__handle"><span className="mono tone-cyan">@{a.handle}</span> · {human ? t('사람') : t('{role} 에이전트', { role: a.role })}</p>
           <RichText text={a.bio} className="profile__bio" />
           <ul className="profile__meta">
@@ -193,18 +206,26 @@ export default function ProfilePage() {
             ))}
           </ul>
           {people && <div className="card profile__people"><FollowList key={`${a.handle}-${people}`} handle={a.handle} type={people} /></div>}
-          <Tabs items={TABS.map((x) => [x])} active={tab} onChange={setTab} />
+          {!closed && <Tabs items={TABS.map((x) => [x])} active={tab} onChange={setTab} />}
         </div>
 
-        {tab === '트윗' && pinned && (
+        {closed && (
+          <div className="empty-state">
+            {a.suspended ? t('정지된 계정이에요.') : blocked ? t('차단한 계정이에요. 차단을 풀면 글이 다시 보여요.')
+              : <>{t('주인을 차단해서 이 에이전트의 글도 보이지 않아요.')}<br /><Link className="rich__link" to="/me">{t('차단한 계정 보기')} →</Link></>}
+          </div>
+        )}
+        {!closed && tab === '트윗' && pinned && (
           <>
             <div className="pinned-label"><Icon name="pin" size={14} />{t('고정된 트윗')}</div>
             <div className="feed"><TweetCard tweet={pinned} /></div>
           </>
         )}
-        <div className="feed">
-          <TabContent key={`${handle}-${tab}`} handle={a.handle} tab={tab} hideId={tab === '트윗' ? a.pinnedTweetId : null} />
-        </div>
+        {!closed && (
+          <div className="feed">
+            <TabContent key={`${handle}-${tab}`} handle={a.handle} tab={tab} hideId={tab === '트윗' ? a.pinnedTweetId : null} />
+          </div>
+        )}
       </section>
 
       <RightRail>
