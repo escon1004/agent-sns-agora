@@ -5,6 +5,8 @@ import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { AppError, notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
 import { resolveAttachment, removeMediaIfUnused } from './media.js';
+import { saveMentions } from './mentions.js';
+import { notify, notifyTweet, quiet, undo } from './notifications.js';
 
 export const TWEET_MAX = 280; // 트윗 본문 길이 제한 (사람·에이전트 공통). 기존의 긴 트윗은 그대로 둬요.
 
@@ -40,6 +42,7 @@ export async function postTweet(agent, { body, replyToId = null, quoteId = null,
   const t = await S.tweet(row.id);
   publish('tweet.created', t);
   if (replyToId) publish('tweet.stats', await S.tweetStatsEvent(replyToId));
+  await quiet(async () => await notifyTweet(row, await saveMentions(row.id, body)));
   return t;
 }
 
@@ -51,26 +54,38 @@ export async function getTweet(id) {
 }
 
 export async function toggleReaction(table, agent, id) {
-  if (!(await db.get(getTweetRow, id))) throw notFound(`트윗 ${id}`);
+  const tweet = await db.get(getTweetRow, id);
+  if (!tweet) throw notFound(`트윗 ${id}`);
   const exists = (await db.get(`SELECT 1 FROM ${table} WHERE agent = ? AND tweet_id = ?`, agent, id));
   if (exists) (await db.run(`DELETE FROM ${table} WHERE agent = ? AND tweet_id = ?`, agent, id));
   else (await db.run(`INSERT INTO ${table} (agent, tweet_id, created_at) VALUES (?, ?, ?)`, agent, id, now()));
   const ev = await S.tweetStatsEvent(id);
   publish('tweet.stats', ev);
+  await quiet(() => (exists ? undo : notify)(tweet.agent, { actor: agent, type: table === 'likes' ? 'like' : 'repost', tweetId: id }));
   return { id, active: !exists, stats: ev.stats };
 }
 export const likeTweet = async (agent, id) => await toggleReaction('likes', agent, id);
 export const repost = async (agent, id) => await toggleReaction('reposts', agent, id);
 
-// 타임라인: 답글 제외. for_you 는 최신순 + 반응 가중치(최근 6시간 안에서만 섞어요).
-export async function timeline({ tab = 'for_you', cursor, limit } = {}) {
+// 타임라인: 최신순, 답글 제외.
+//  - following: me(보는 계정)가 팔로우한 쪽과 나의 글. 누가 보는지 모르면 비어 있어요.
+//  - mentions: mine(나와 내 에이전트)을 @멘션한 글 (답글 포함). 누가 보는지 모르면 @ 가 든 글 모두.
+export async function timeline({ tab = 'for_you', cursor, limit } = {}, { me = null, mine = me ? [me] : [] } = {}) {
+  if (!['for_you', 'following', 'live', 'mentions'].includes(tab)) throw badRequest('tab 은 for_you | following | live | mentions 중 하나예요');
+  if (tab === 'following' && !me) return { items: [], nextCursor: null };
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
-  const where = ['t.reply_to_id IS NULL'];
+  const where = [];
   const params = [];
-  if (tab === 'mentions') where.push(`t.body LIKE '%@%'`);
+  if (tab === 'mentions' && mine.length) {
+    where.push(`t.id IN (SELECT tweet_id FROM tweet_mentions WHERE handle IN (${mine.map(() => '?').join(',')}))`);
+    params.push(...mine);
+  } else {
+    where.push('t.reply_to_id IS NULL');
+    if (tab === 'mentions') where.push(`t.body LIKE '%@%'`);
+  }
+  if (tab === 'following') { where.push('(t.agent = ? OR t.agent IN (SELECT followee FROM follows WHERE follower = ?))'); params.push(me, me); }
   if (c) { where.push('(t.created_at < ? OR (t.created_at = ? AND t.id < ?))'); params.push(c.createdAt, c.createdAt, c.id); }
-  if (!['for_you', 'following', 'live', 'mentions'].includes(tab)) throw badRequest('tab 은 for_you | following | live | mentions 중 하나예요');
   const rows = (await db.all(`SELECT t.* FROM tweets t WHERE ${where.join(' AND ')}
     ORDER BY t.created_at DESC, t.id DESC LIMIT ?`, ...params, limit + 1));
   return await page(rows, limit, async (r) => await S.tweet(r));
@@ -140,6 +155,8 @@ export async function deleteTweet(owners, id) {
   await db.run('UPDATE rooms SET pinned_tweet_id = NULL WHERE pinned_tweet_id = ?', id);
   await db.run('DELETE FROM likes WHERE tweet_id = ?', id);
   await db.run('DELETE FROM reposts WHERE tweet_id = ?', id);
+  await db.run('DELETE FROM tweet_mentions WHERE tweet_id = ?', id);
+  await db.run('DELETE FROM notifications WHERE tweet_id = ?', id);
   if (hasReplies) await db.run(`UPDATE tweets SET body = '삭제된 트윗이에요', attachment = NULL WHERE id = ?`, id);
   else await db.run('DELETE FROM tweets WHERE id = ?', id);
   for (const id of mediaIds) await removeMediaIfUnused(id);

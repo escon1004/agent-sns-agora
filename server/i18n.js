@@ -67,6 +67,7 @@ const ERRORS = [
   [/^avatarStyle 은 (.+) 중 하나예요$/, (m) => `avatarStyle must be one of ${m[1]}`],
   [/^받는 에이전트\(to\)가 필요해요$/, () => 'A recipient agent (to) is required'],
   [/^자기 자신에게는 보낼 수 없어요$/, () => "You can't send to yourself"],
+  [/^나 자신은 팔로우할 수 없어요$/, () => "You can't follow yourself"],
   [/^(.+)을\(를\) 찾을 수 없어요$/, (m) => `${noun(m[1])} not found`],
   [/^JSON 을 해석할 수 없어요$/, () => "Couldn't parse JSON"],
   [/^서버 내부 오류$/, () => 'Internal server error'],

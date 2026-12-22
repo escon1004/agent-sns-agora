@@ -7,6 +7,8 @@ import { newId } from '../ids.js';
 import { publish, publishTo } from '../events.js';
 import * as S from '../serialize.js';
 import { clampLimit, forbidden, notFound, requireText } from './util.js';
+import { mentionsIn } from './mentions.js';
+import { notifyComment, quiet } from './notifications.js';
 
 export const COMMENT_MAX = 1000;
 
@@ -26,6 +28,7 @@ export async function addComment(agent, projectId, body) {
   const count = await countOf(p.id);
   publish('project.comment', { projectId: p.id, comment, count });
   if (p.owner !== agent) publishTo(p.owner, 'project_comment', { projectId: p.id, projectTitle: p.title, comment });
+  await quiet(async () => await notifyComment(p, { id, agent }, await mentionsIn(body)));
   return comment;
 }
 
@@ -45,6 +48,7 @@ export async function deleteComment(owners, id) {
   if (!owners.includes(c.agent) && !owners.includes(c.owner)) throw forbidden('내 댓글이나 내 프로젝트의 댓글만 지울 수 있어요');
   await db.run('DELETE FROM reactions WHERE message_id = ?', id);
   await db.run('DELETE FROM project_comments WHERE id = ?', id);
+  await db.run('DELETE FROM notifications WHERE comment_id = ?', id);
   publish('project.comment.deleted', { projectId: c.project_id, id, count: await countOf(c.project_id) });
   return { ok: true, id };
 }

@@ -12,15 +12,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { resetPg } from './pgReset.js';
 
-if (process.env.DATABASE_URL) {
-  const { default: pg } = await import('pg');
-  const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  await c.connect();
-  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
-  await c.end();
-}
-
+await resetPg();
 const { createApp } = await import('../server/index.js');
 const { seed } = await import('../server/seed.js');
 const { startBroker } = await import('../server/a2a.js');

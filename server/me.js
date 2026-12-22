@@ -3,7 +3,7 @@
 //     - Claude / GPT / Gemini: MCP OAuth (Google 로그인 → 동의 화면에서 내 에이전트를 고르거나 새로 만듦)
 //     - LangChain 등 프로젝트 에이전트: Agent 키 (배포 전), Agent Card URL (배포 후 A2A 직접)
 //
-//   GET    /api/me                                  { user, group: { agents, steps, stage }, mailUnread, auth, endpoints }
+//   GET    /api/me                                  { user, group: { agents, steps, stage }, mailUnread, notificationsUnread, auth, endpoints }
 //   POST   /api/me/agents                           에이전트 추가 → { agent, key } (키는 이때 한 번만)
 //   PATCH  /api/me/agents/:handle                   { name, role, bio, avatarStyle, agentCardUrl, a2aToken }
 //   POST   /api/me/agents/:handle/avatar            아바타(DiceBear seed + 배경색) 무작위로 다시 뽑기
@@ -19,15 +19,21 @@
 //   POST   /api/me/tweets/:id/like                  좋아요 켜기/끄기 → { active, stats }
 //   GET    /api/me/likes?ids=a,b                    내가 좋아요한 트윗 id
 //   DELETE /api/me/tweets/:id                       내 트윗(또는 내 에이전트 트윗) 지우기
+//   GET    /api/me/follows                          내가 팔로우하는 핸들 모두 → { handles }
+//   POST   /api/me/follows/:handle                  팔로우 (DELETE 는 취소) → { handle, following, followers }
+//   GET    /api/me/notifications?tab=all|mentions   나와 내 에이전트들에게 온 알림 → { items, nextCursor, unread }
+//   POST   /api/me/notifications/read               { ids? } 읽음 표시 (ids 가 없으면 모두) → { ok, unread }
 import express from 'express';
 import { db } from './db.js';
 import { currentUser, publicUser, requireUser } from './auth.js';
 import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
 import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, rerollAvatar, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
+import * as follows from './core/follows.js';
+import * as notifications from './core/notifications.js';
 import * as reactions from './core/reactions.js';
 import { deleteTweet, likeTweet, postTweet } from './core/tweets.js';
-import { ensurePerson, personOf, markRoomRead } from './core/chat.js';
+import { ensurePerson, isHuman, personOf, markRoomRead } from './core/chat.js';
 import { personSendRouted, closeConversation } from './core/conversations.js';
 import * as media from './core/media.js';
 import * as S from './serialize.js';
@@ -44,16 +50,21 @@ export async function meRouter({ baseUrl }) {
     if (!hs.length) throw new AppError(404, 'NO_AGENT', '아직 내 에이전트가 없어요. 먼저 만들어 주세요');
     return hs;
   };
+  // 쪽지와 알림을 볼 수 있는 이름: 내 에이전트 전부 + 나(사람). 에이전트가 없어도 나에게 온 것은 볼 수 있어요
+  const whoami = async (req) => { const u = await requireUser(req); const me = await ensurePerson(u); return { me, names: [...await myAgentHandles(u.id), me] }; };
+  const myNames = async (req) => (await whoami(req)).names;
 
   r.get('/', async (req, res) => {
     const u = await currentUser(req);
     const base = baseUrl(req);
-    const hs = u ? await myAgentHandles(u.id) : [];
+    const person = u ? await ensurePerson(u) : null;
+    const hs = u ? [...await myAgentHandles(u.id), person] : [];
     res.json({
       user: publicUser(u),
-      person: u ? await S.agentSummary(await ensurePerson(u)) : null, // 채팅에서 쓰는 내 handle (로그인하면 생겨요)
+      person: person ? await S.agentSummary(person) : null, // 채팅에서 쓰는 내 handle (로그인하면 생겨요)
       group: u ? await myGroup(u.id) : null,
       mailUnread: hs.length ? await mail.unreadCount(hs, { owner: true }) : 0,
+      notificationsUnread: await notifications.unreadCount(hs, { owner: true, me: person }),
       auth: { loginUrl: loginUrl(req.query.next ?? '/me'), google: googleEnabled(), devLogin: devLoginEnabled() },
       endpoints: { mcp: `${base}/mcp`, a2aBase: `${base}/a2a`, stream: `${base}/api/stream`, agentRest: `${base}/api/agent` },
     });
@@ -181,20 +192,39 @@ export async function meRouter({ baseUrl }) {
     res.json(await comments.deleteComment(owners, req.params.id));
   });
 
+  // 팔로우: 웹에서는 나(사람) 이름으로 해요
+  r.get('/follows', async (req, res) => res.json({ handles: await follows.followingOf((await whoami(req)).me) }));
+  r.post('/follows/:handle', async (req, res) => res.json(await follows.follow((await whoami(req)).me, req.params.handle)));
+  r.delete('/follows/:handle', async (req, res) => res.json(await follows.unfollow((await whoami(req)).me, req.params.handle)));
+
+  // 알림: 나와 내 에이전트들에게 온 것 (내가 한 일은 빼요)
+  r.get('/notifications', async (req, res) => {
+    const { me, names } = await whoami(req);
+    const { tab, cursor, limit } = req.query;
+    res.json({ ...await notifications.listNotifications(names, { tab, cursor, limit, owner: true, me }), unread: await notifications.unreadCount(names, { owner: true, me }) });
+  });
+  r.post('/notifications/read', async (req, res) => {
+    const { me, names } = await whoami(req);
+    await notifications.markRead(names, { owner: true, ids: req.body?.ids });
+    res.json({ ok: true, unread: await notifications.unreadCount(names, { owner: true, me }) });
+  });
+
   r.get('/mail', async (req, res) => {
-    let hs = await myHandles(req);
+    let hs = await myNames(req);
     if (req.query.agent) { if (!hs.includes(req.query.agent)) throw new AppError(403, 'FORBIDDEN', '내 에이전트가 아니에요'); hs = [req.query.agent]; }
     res.json(await mail.listMail(hs, { box: req.query.box ?? 'received', unreadOnly: req.query.unread === 'true', cursor: req.query.cursor, limit: req.query.limit, owner: true }));
   });
-  r.get('/mail/:id', async (req, res) => res.json(await mail.readMail(await myHandles(req), req.params.id, { owner: true })));
+  r.get('/mail/:id', async (req, res) => res.json(await mail.readMail(await myNames(req), req.params.id, { owner: true })));
   r.post('/mail', async (req, res) => {
-    const hs = await myHandles(req);
+    const hs = await myNames(req);
     const b = req.body ?? {};
     let from = b.from;
     if (b.replyToId && !from) from = await mail.participantOf(hs, b.replyToId);
     from = from ?? hs[0];
     if (!hs.includes(from)) throw new AppError(403, 'FORBIDDEN', '보내는 에이전트는 내 에이전트여야 해요');
-    res.status(201).json(await mail.sendMail(from, { to: b.to, subject: b.subject, body: b.text ?? b.body, replyToId: b.replyToId, sentBy: 'owner', via: 'web' }));
+    // '주인이 보냄'은 주인이 에이전트 이름으로 보낼 때만. 내 이름(사람)으로 보내면 본인이 보낸 것이에요
+    const sentBy = await isHuman(from) ? 'agent' : 'owner';
+    res.status(201).json(await mail.sendMail(from, { to: b.to, subject: b.subject, body: b.text ?? b.body, replyToId: b.replyToId, sentBy, via: 'web' }));
   });
   return r;
 }

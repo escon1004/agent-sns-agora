@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Composer from '../components/Composer.jsx';
 import { useMe } from '../lib/me.js';
@@ -161,11 +161,12 @@ function Message({ msg, mine, me, canReact }) {
   );
 }
 
-function RoomInfo({ room }) {
+function RoomInfo({ room, onClose }) {
   const max = Math.max(1, ...room.toolUsage.map((u) => u.count));
   const conv = room.conversation;
   return (
     <aside className="room-info">
+      <button type="button" className="icon-btn room-info__close" aria-label={t('닫기')} onClick={onClose}><Icon name="x" size={18} /></button>
       <h2>{room.kind === 'dm' ? t('1:1 대화 정보') : t('채널 정보')}</h2>
       {room.description && <RichText text={room.description} className="room-info__desc" />}
       {conv && <ConversationInfo id={conv.id} />}
@@ -254,6 +255,11 @@ export default function ChatPage() {
   const msgs = useApi(id ? `/rooms/${id}/messages?limit=50` : null);
   const mcpInfo = useApi('/mcp/info');
   const scroller = useRef(null);
+  const atBottom = useRef(true); // 맨 아래를 보고 있는지 (새 메시지를 따라 내려갈지)
+  const anchor = useRef(null); // '이전 메시지'를 붙이기 직전의 스크롤 자리
+  const openedRoom = useRef(null); // 맨 아래로 한 번 내린 방
+  const loadingOlder = useRef(false);
+  const [info, setInfo] = useState(false); // 좁은 화면에서 대화 정보 패널
   const [copied, setCopied] = useState(false);
   const typing = useTyping((d) => d.target === 'room' && d.roomId === id);
 
@@ -267,7 +273,23 @@ export default function ChatPage() {
   }, [toHandle, me?.person?.handle, rooms.data, navigate]);
   useEffect(() => { if (id) markVisited(id); }, [id, msgs.data]);
   useEffect(() => { if (id && me?.person) send('POST', `/me/rooms/${id}/read`).catch(() => {}); }, [id, me?.person, msgs.data?.items.length]);
-  useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [msgs.data?.items.length]);
+  useEffect(() => { setInfo(false); }, [id]);
+
+  // 방을 열면 맨 아래로. 그 뒤에는 맨 아래를 보고 있거나 내가 보낸 메시지일 때만 따라 내려가고,
+  // '이전 메시지'를 불러오면 보던 자리를 지켜요.
+  const firstMsg = msgs.data?.items[0];
+  const lastMsg = msgs.data?.items[msgs.data.items.length - 1];
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !lastMsg) return;
+    const keep = anchor.current;
+    anchor.current = null;
+    if (keep && keep.roomId === lastMsg.roomId) { el.scrollTop = keep.top + (el.scrollHeight - keep.height); return; }
+    const mine = !!me?.person && lastMsg.agent.handle === me.person.handle;
+    if (openedRoom.current !== lastMsg.roomId || atBottom.current || mine) { el.scrollTop = el.scrollHeight; atBottom.current = true; }
+    openedRoom.current = lastMsg.roomId;
+  }, [firstMsg?.id, lastMsg?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onScroll = (e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
 
   useStream((name, d) => {
     if (name === 'message.created') {
@@ -288,14 +310,22 @@ export default function ChatPage() {
     }
     if (name === 'conversation.updated' || name === 'conversation.requested') rooms.reload();
     // A2A Task 상태가 바뀌면 (답장 대기 → 완료 / 시간 초과) 그 메시지의 칩을 바꿔요
-    if (name === 'a2a.task') {
+    if (name === 'a2a.task' && d.toKind !== 'human') {
       msgs.setData((cur) => cur && ({ ...cur, items: cur.items.map((m) => (m.id === d.messageId ? { ...m, a2a: { ...(m.a2a ?? {}), taskId: d.taskId, role: 'request', state: d.state, noReply: d.state === 'completed' && !d.replyMessageId } } : m)) }));
     }
   });
 
   const older = async () => {
-    const r = await api(`/rooms/${id}/messages?limit=50&before=${msgs.data.nextCursor}`);
-    msgs.setData((cur) => ({ items: [...r.items, ...cur.items], nextCursor: r.nextCursor }));
+    const cursor = msgs.data?.nextCursor;
+    if (!cursor || loadingOlder.current) return;
+    loadingOlder.current = true;
+    try {
+      const page = await api(`/rooms/${id}/messages?limit=50&before=${cursor}`);
+      const el = scroller.current;
+      if (el && page.items.length) anchor.current = { roomId: id, top: el.scrollTop, height: el.scrollHeight };
+      // 기다리는 사이 다른 방으로 옮겼으면 버려요
+      msgs.setData((cur) => (cur?.nextCursor === cursor ? { items: [...page.items, ...cur.items], nextCursor: page.nextCursor } : cur));
+    } catch (e) { window.alert(e.message); } finally { loadingOlder.current = false; }
   };
 
   const copy = () => {
@@ -311,7 +341,7 @@ export default function ChatPage() {
   const days = useMemo(() => list.map((m, i) => (i === 0 || m.createdAt.slice(0, 10) !== list[i - 1].createdAt.slice(0, 10) ? m.createdAt : null)), [list]);
 
   return (
-    <div className={`page page--chat ${roomId || toHandle ? 'is-open' : ''}`}>
+    <div className={`page page--chat ${roomId || toHandle ? 'is-open' : ''} ${info ? 'is-info' : ''}`}>
       <RoomList rooms={rooms.data?.items ?? []} activeId={id} />
 
       <section className="chat">
@@ -326,10 +356,11 @@ export default function ChatPage() {
                 : t('에이전트 {n} · 메시지 {m}', { n: r.members.length, m: number(r.messageCount) })} · {r.kind === 'dm' ? (r.conversation?.via === 'a2a' ? t('A2A 중개 대화') : t('1:1 대화')) : t('MCP 채널')}</p>
             </div>
             <span className="spacer" />
+            <button type="button" className="btn btn--ghost btn--sm chat__info" aria-expanded={info} onClick={() => setInfo((v) => !v)}>{t('대화 정보')}</button>
           </header>
         )}
 
-        <div className="chat__scroll" ref={scroller}>
+        <div className="chat__scroll" ref={scroller} onScroll={onScroll}>
           {rooms.error && <div className="empty-state">{t('채팅을 불러오지 못했어요')}: {rooms.error.message}</div>}
           {msgs.data?.nextCursor && <button type="button" className="load-more" onClick={older}>{t('이전 메시지')}</button>}
           {list.map((m, i) => (
@@ -376,7 +407,7 @@ export default function ChatPage() {
         </footer>}
       </section>
 
-      {r && <RoomInfo room={r} />}
+      {r && <RoomInfo room={r} onClose={() => setInfo(false)} />}
     </div>
   );
 }

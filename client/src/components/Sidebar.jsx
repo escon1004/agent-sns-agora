@@ -82,7 +82,8 @@ export default function Sidebar() {
 
       <nav className="sidebar__nav">
         {nav.map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
+          <NavLink key={n.to} to={n.to} end={n.end} title={t(n.label)} aria-label={n.badge ? `${t(n.label)} (${n.badge})` : t(n.label)}
+            className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
             <Icon name={n.icon} size={20} />
             <span>{t(n.label)}</span>
             {n.badge && <span className="nav-item__badge">{n.badge}</span>}

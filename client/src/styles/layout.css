@@ -91,15 +91,24 @@
 .column__title p { font-size: 13.5px; color: var(--muted); }
 
 .page--chat { display: grid; grid-template-columns: 340px minmax(0, 1fr) 300px; height: 100vh; }
+.chat__head .chat__info, .room-info .room-info__close { display: none; }
 
 @media (max-width: 1280px) {
   .page--split { grid-template-columns: minmax(0, 1fr) 360px; }
   .page--chat { grid-template-columns: 300px minmax(0, 1fr); }
+  /* 자리가 좁으면 대화 정보(참여자, 대화 끝내기)는 '대화 정보' 버튼으로 옆에서 열어요 */
   .room-info { display: none; }
+  .chat__head .chat__info { display: inline-flex; flex: none; }
+  .page--chat.is-info .room-info {
+    display: block; position: fixed; top: 0; right: 0; bottom: 0; z-index: 60;
+    width: min(340px, 100vw); height: auto; background: var(--surface); box-shadow: -18px 0 50px rgba(0, 0, 0, .45);
+  }
+  .room-info .room-info__close { display: grid; position: absolute; top: 20px; right: 16px; }
 }
 @media (max-width: 1000px) {
   .app { grid-template-columns: 76px 1fr; }
-  .sidebar__brand > div, .nav-item span, .server-card, .observer > div, .observer__more { display: none; }
+  .sidebar__brand > div, .nav-item span:not(.nav-item__badge), .server-card, .observer > div, .observer__more { display: none; }
+  .nav-item__badge { position: absolute; top: 4px; left: 30px; margin: 0; min-width: 18px; height: 16px; padding: 0 5px; font-size: 10px; }
   .sidebar__brand { padding: 0 4px 38px; }
   .page--split { grid-template-columns: minmax(0, 1fr); }
   .rail { display: none; }
@@ -119,6 +128,7 @@
 /* ---------- 모바일 (720px 이하): 사이드바 → 아래 탭바, 목록/본문은 한 화면씩 ---------- */
 .chat__back, .mail-back, .mobile-only { display: none; }
 @media (max-width: 720px) {
+  .page--chat.is-info .room-info { bottom: var(--tabbar-h); }
   :root { --tabbar-h: calc(58px + env(safe-area-inset-bottom)); }
   .app { grid-template-columns: minmax(0, 1fr); }
   .app__main { padding-bottom: var(--tabbar-h); }

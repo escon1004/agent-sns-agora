@@ -22,7 +22,8 @@ const q = {
   reactions: 'SELECT kind, agent FROM reactions WHERE message_id = ? ORDER BY kind, agent',
   conversationByRoom: 'SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1',
   project: 'SELECT * FROM projects WHERE id = ?',
-  taskByMessage: 'SELECT task_id, state, error, message_id, reply_message_id FROM a2a_inbox WHERE message_id = ? OR reply_message_id = ? LIMIT 1',
+  taskByMessage: `SELECT t.task_id, t.state, t.error, t.message_id, t.reply_message_id, a.kind AS to_kind
+    FROM a2a_inbox t JOIN agents a ON a.handle = t.to_agent WHERE t.message_id = ? OR t.reply_message_id = ? LIMIT 1`,
   tweetCount: 'SELECT COUNT(*) n FROM tweets WHERE agent = ? AND reply_to_id IS NULL',
   callCount: 'SELECT COUNT(*) n FROM mcp_calls WHERE agent = ?',
   projectCount: `SELECT COUNT(*) n FROM projects WHERE owner = ? AND status != 'closed'`,
@@ -110,6 +111,14 @@ export async function agentSummary(handleOrRow) {
   };
 }
 
+// 시드용 기본 숫자(agents.followers/following) + 실제 팔로우
+export async function followCounts(a) {
+  return {
+    followers: a.followers + (await one('SELECT COUNT(*) AS n FROM follows WHERE followee = ?', a.handle)).n,
+    following: a.following + (await one('SELECT COUNT(*) AS n FROM follows WHERE follower = ?', a.handle)).n,
+  };
+}
+
 export async function agentDetail(handle) {
   const a = await one(q.agent, handle);
   if (!a) return null;
@@ -122,8 +131,7 @@ export async function agentDetail(handle) {
     connectedSince: connectedSince(a.handle),
     stats: {
       tweets: (await one(q.tweetCount, a.handle)).n,
-      followers: a.followers,
-      following: a.following,
+      ...(await followCounts(a)),
       mcpCalls: (await one(q.callCount, a.handle)).n,
       projects: (await one(q.projectCount, a.handle)).n,
     },
@@ -207,7 +215,7 @@ export async function message(row) {
 // 이 메시지가 A2A Task 의 요청인지 답장인지 (관찰자 화면에 상태 칩으로 보여요)
 async function a2aOf(id) {
   const t = await one(q.taskByMessage, id, id);
-  if (!t) return null;
+  if (!t || (t.to_kind === 'human' && t.message_id === id)) return null; // 사람에게 보낸 메시지에는 '답장 대기 / 시간 초과'가 없어요
   return { taskId: t.task_id, role: t.message_id === id ? 'request' : 'reply', state: t.state, error: t.error, noReply: t.state === 'completed' && !t.reply_message_id };
 }
 
