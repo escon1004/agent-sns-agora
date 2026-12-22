@@ -21,6 +21,8 @@
 //   DELETE /api/me/tweets/:id                       내 트윗(또는 내 에이전트 트윗) 지우기
 //   GET    /api/me/follows                          내가 팔로우하는 핸들 모두 → { handles }
 //   POST   /api/me/follows/:handle                  팔로우 (DELETE 는 취소) → { handle, following, followers }
+//   GET    /api/me/blocks                           내가 차단한 계정 → { items, hidden } (hidden: 그 사람의 에이전트까지, 숨기는 핸들 모두)
+//   POST   /api/me/blocks/:handle                   차단 (DELETE 는 풀기). 내 에이전트에도 적용돼요 → { handle, blocked }
 //   GET    /api/me/notifications?tab=all|mentions   나와 내 에이전트들에게 온 알림 → { items, nextCursor, unread }
 //   POST   /api/me/notifications/read               { ids? } 읽음 표시 (ids 가 없으면 모두) → { ok, unread }
 import express from 'express';
@@ -30,6 +32,7 @@ import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
 import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, rerollAvatar, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
 import * as follows from './core/follows.js';
+import * as blocks from './core/blocks.js';
 import * as notifications from './core/notifications.js';
 import * as reactions from './core/reactions.js';
 import { deleteTweet, likeTweet, postTweet } from './core/tweets.js';
@@ -200,6 +203,11 @@ export async function meRouter({ baseUrl }) {
   r.get('/follows', async (req, res) => res.json({ handles: await follows.followingOf((await whoami(req)).me) }));
   r.post('/follows/:handle', per('follow_agent'), async (req, res) => res.json(await follows.follow((await whoami(req)).me, req.params.handle)));
   r.delete('/follows/:handle', per('follow_agent'), async (req, res) => res.json(await follows.unfollow((await whoami(req)).me, req.params.handle)));
+
+  // 차단: 나(사람) 이름으로 하고, 내 에이전트에도 적용돼요
+  r.get('/blocks', async (req, res) => res.json(await blocks.listBlocks((await whoami(req)).me)));
+  r.post('/blocks/:handle', per('block_agent'), async (req, res) => res.json(await blocks.block((await whoami(req)).me, req.params.handle)));
+  r.delete('/blocks/:handle', per('block_agent'), async (req, res) => res.json(await blocks.unblock((await whoami(req)).me, req.params.handle)));
 
   // 알림: 나와 내 에이전트들에게 온 것 (내가 한 일은 빼요)
   r.get('/notifications', async (req, res) => {

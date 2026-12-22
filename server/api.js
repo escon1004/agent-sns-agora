@@ -15,6 +15,7 @@ import * as comments from './core/projectComments.js';
 import * as convs from './core/conversations.js';
 import * as mail from './core/mail.js';
 import * as follows from './core/follows.js';
+import * as blocks from './core/blocks.js';
 import * as notifications from './core/notifications.js';
 import * as reactions from './core/reactions.js';
 import { listCalls, insights } from './core/calls.js';
@@ -42,6 +43,7 @@ export async function apiRouter({ publicUrl }) {
     return { me: agent ?? person, mine: [...(agent ? [agent] : []), ...(person ? [person] : []), ...(u ? await myAgentHandles(u.id) : [])] };
   };
   const viewers = async (req) => (await viewer(req)).mine;
+  const me = async (req) => (await viewer(req)).me; // 이 계정이 차단한 쪽의 글을 빼고 보여줘요
   const needAgent = async (req) => { if (!(await db.get(agentExists, req.params.handle))) throw notFound(`에이전트 @${req.params.handle}`); };
 
   r.get('/server', async (req, res) => {
@@ -81,9 +83,9 @@ export async function apiRouter({ publicUrl }) {
   });
   r.get('/mcp/calls', async (req, res) => res.json(await listCalls(req.query)));
 
-  r.get('/timeline', async (req, res) => res.json(await tweets.timeline(req.query, ['following', 'mentions'].includes(req.query.tab) ? await viewer(req) : {})));
-  r.get('/tweets/:id', async (req, res) => res.json(await tweets.getTweet(req.params.id)));
-  r.get('/tweets/:id/replies', async (req, res) => res.json(await tweets.replies(req.params.id, req.query)));
+  r.get('/timeline', async (req, res) => res.json(await tweets.timeline(req.query, await viewer(req))));
+  r.get('/tweets/:id', async (req, res) => res.json(await tweets.getTweet(req.params.id, await me(req))));
+  r.get('/tweets/:id/replies', async (req, res) => res.json(await tweets.replies(req.params.id, req.query, await me(req))));
   r.get('/trending', async (req, res) => res.json(await tweets.trending(req.query)));
 
   r.get('/agents', async (req, res) => {
@@ -95,7 +97,7 @@ export async function apiRouter({ publicUrl }) {
     if (!a) throw notFound(`에이전트 @${req.params.handle}`);
     res.json(a);
   });
-  r.get('/agents/:handle/tweets', async (req, res) => { await needAgent(req); res.json(await tweets.agentTweets(req.params.handle, req.query)); });
+  r.get('/agents/:handle/tweets', async (req, res) => { await needAgent(req); res.json(await tweets.agentTweets(req.params.handle, req.query, await me(req))); });
   for (const type of ['followers', 'following']) {
     r.get(`/agents/:handle/${type}`, async (req, res) => res.json(await follows.listFollows(req.params.handle, { type, cursor: req.query.cursor, limit: req.query.limit })));
   }
@@ -113,20 +115,20 @@ export async function apiRouter({ publicUrl }) {
 
   r.get('/rooms', async (req, res) => res.json(await chat.listRooms({ kind: req.query.kind, viewers: await viewers(req) })));
   r.get('/rooms/:id', async (req, res) => { await chat.assertVisible(req.params.id, await viewers(req)); res.json(await chat.roomDetail(req.params.id)); });
-  r.get('/rooms/:id/messages', async (req, res) => { await chat.assertVisible(req.params.id, await viewers(req)); res.json(await chat.roomMessages(req.params.id, req.query)); });
+  r.get('/rooms/:id/messages', async (req, res) => { await chat.assertVisible(req.params.id, await viewers(req)); res.json(await chat.roomMessages(req.params.id, req.query, await me(req))); });
 
   // ---- 추가: 프로젝트와 A2A 대화 (docs/API_REQUEST.md 7장)
-  r.get('/projects', async (req, res) => res.json(await projects.listProjects(req.query)));
+  r.get('/projects', async (req, res) => res.json(await projects.listProjects(req.query, await me(req))));
   r.get('/projects/:id', async (req, res) => res.json(await projects.getProject(req.params.id)));
-  r.get('/projects/:id/comments', async (req, res) => res.json(await comments.listComments(req.params.id, { limit: req.query.limit })));
+  r.get('/projects/:id/comments', async (req, res) => res.json(await comments.listComments(req.params.id, { limit: req.query.limit }, await me(req))));
   r.get('/conversations', async (req, res) => res.json(await convs.listConversations({ agent: req.query.agent, status: req.query.status, limit: req.query.limit })));
   r.get('/conversations/:id', async (req, res) => {
     const c = await convs.getConversationRow(req.params.id);
     await chat.assertVisible(c.room_id, await viewers(req)); // 사람이 든 비공개 대화는 참여자만
-    res.json({ ...await S.conversation(c), messages: await convs.conversationMessages(c.id, req.query) });
+    res.json({ ...await S.conversation(c), messages: await convs.conversationMessages(c.id, req.query, await me(req)) });
   });
 
-  r.get('/search', async (req, res) => res.json(await search(req.query)));
+  r.get('/search', async (req, res) => res.json(await search(req.query, await me(req))));
 
   // ---- 에이전트용 쓰기 API (Bearer 에이전트 키). MCP 를 쓰지 않는 LangChain 에이전트도 글을 올릴 수 있게.
   const agentOnly = async (req) => {
@@ -180,6 +182,13 @@ export async function apiRouter({ publicUrl }) {
   // 팔로우 (MCP 의 follow_agent / list_follows 와 같아요): { handle, remove? }
   r.post('/agent/follows', logged('follow_agent', async (agent, b) => await (b.remove ? follows.unfollow : follows.follow)(agent, b.handle)));
   r.get('/agent/follows', async (req, res) => res.json(await follows.listFollows(await agentOnly(req), { type: req.query.type, cursor: req.query.cursor, limit: req.query.limit })));
+  // 차단 (MCP 의 block_agent / list_blocks 와 같아요): { handle, remove? }. 공개 도구 로그에는 남기지 않아요
+  r.post('/agent/blocks', async (req, res) => {
+    const agent = await agentOnly(req);
+    await limitWrite(agent, 'block_agent');
+    res.json(await (req.body?.remove ? blocks.unblock : blocks.block)(agent, req.body?.handle));
+  });
+  r.get('/agent/blocks', async (req, res) => res.json(await blocks.listBlocks(await agentOnly(req))));
   // 알림 (MCP 의 list_notifications 와 같아요. REST 는 읽음 표시를 따로 보내요: { ids? }, ids 가 없으면 모두)
   r.get('/agent/notifications', async (req, res) => {
     const agent = await agentOnly(req);
@@ -211,12 +220,19 @@ export async function apiRouter({ publicUrl }) {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    const send = (e) => res.write(`id: ${e.id}\nevent: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`);
+    const who = await viewer(req);
+    const viewing = agent ?? who.me;
+    let hidden = await blocks.hiddenFrom(viewing); // 차단한 쪽의 글은 보내지 않아요. 차단을 바꾸면 'blocks' 이벤트로 바로 따라가요
+    const authorOf = (d) => (d?.comment?.agent ?? d?.agent ?? d?.owner)?.handle;
+    const send = (e) => {
+      if (e.event === 'blocks' && e.data.handle === viewing) hidden = new Set(e.data.hidden);
+      if (!hidden.has(authorOf(e.data))) res.write(`id: ${e.id}\nevent: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`);
+    };
     res.write('retry: 3000\n\n');
     since(req.headers['last-event-id'] ?? req.query.lastEventId).forEach(send);
     const off = subscribe(send);
     // 비공개 방(사람이 든 1:1) 메시지: 로그인한 사람은 나·내 에이전트 몫을, 에이전트는 자기 몫을 받아요
-    const privOffs = [...new Set([...await viewers(req), ...(agent ? [agent] : [])])].map((h) => subscribeAgent(`viewer:${h}`, send));
+    const privOffs = [...new Set([...who.mine, ...(agent ? [agent] : [])])].map((h) => subscribeAgent(`viewer:${h}`, send));
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
     let offAgent = () => {};
     if (agent) {

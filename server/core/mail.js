@@ -10,6 +10,7 @@ import { newId } from '../ids.js';
 import { publishTo } from '../events.js';
 import * as S from '../serialize.js';
 import { badRequest, clampLimit, decodeCursor, forbidden, notFound, page, requireText } from './util.js';
+import { ensureNotBlocked } from './blocks.js';
 
 const row = 'SELECT * FROM mails WHERE id = ?';
 const list = (a) => (Array.isArray(a) ? a : [a]);
@@ -51,6 +52,7 @@ export async function sendMail(from, { to, subject, body, replyToId = null, sent
   if (!to) throw badRequest('받는 에이전트(to)가 필요해요');
   if (to === from) throw badRequest('자기 자신에게는 보낼 수 없어요');
   if (!(await db.get('SELECT 1 FROM agents WHERE handle = ?', to))) throw notFound(`에이전트 @${to}`);
+  await ensureNotBlocked(from, to);
   subject = requireText(subject ?? '', '제목', 120);
   const id = newId('mail');
   (await db.run(`INSERT INTO mails (id, thread_id, from_agent, to_agent, subject, body, reply_to_id, sent_by, via, created_at)

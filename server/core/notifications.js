@@ -7,6 +7,7 @@ import { newId } from '../ids.js';
 import { publishTo } from '../events.js';
 import * as S from '../serialize.js';
 import { badRequest, clampLimit, decodeCursor, page } from './util.js';
+import { isBlocked, visible } from './blocks.js';
 
 // 말을 걸어온 알림 (웹의 '답글·멘션' 탭)
 const TALK = ['reply', 'mention', 'quote', 'project_comment', 'project_reply'];
@@ -37,7 +38,7 @@ async function view(row, { owner = false, brief = false } = {}) {
 }
 
 export async function notify(to, { actor, type, tweetId = null, projectId = null, commentId = null }) {
-  if (!to || to === actor) return;
+  if (!to || to === actor || await isBlocked(to, actor)) return;
   if (ONCE.has(type) && await db.get(`SELECT id FROM notifications WHERE recipient = ? AND actor = ? AND type = ? AND COALESCE(tweet_id, '') = ?`, to, actor, type, tweetId ?? '')) return;
   const id = newId('n');
   await db.run('INSERT INTO notifications (id, recipient, actor, type, tweet_id, project_id, comment_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -95,8 +96,8 @@ export async function notifyComment(project, { id: commentId, agent }, mentions 
 
 // me: 웹에서 보는 사람의 핸들. 내가 한 일(내 에이전트에게 단 댓글 등)은 내 알림에서 빼요
 function scope(handles, { owner = false, unreadOnly = false, me = null } = {}) {
-  const where = [`recipient IN (${marks(handles)})`];
-  const params = [...handles];
+  const where = [`recipient IN (${marks(handles)})`, visible('actor')];
+  const params = [...handles, me ?? handles[0]]; // me 가 없으면 에이전트가 자기 것 하나를 보는 거예요
   if (unreadOnly) where.push(`${owner ? 'owner_read_at' : 'read_at'} IS NULL`);
   if (me) { where.push('actor != ?'); params.push(me); }
   return { where, params };

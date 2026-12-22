@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { publish, publishTo } from '../events.js';
 import * as S from '../serialize.js';
 import { notFound, badRequest, forbidden, requireText } from './util.js';
+import { visible } from './blocks.js';
 import { ensureDm, storeMessage, roomMessages, personSend, isHuman } from './chat.js';
 import * as tasks from './a2aTasks.js';
 
@@ -145,8 +146,8 @@ export async function closeConversation(agent, conversationId, { message, via = 
   return { conversation: await changed(c), message: msg };
 }
 
-export async function conversationMessages(id, opts) {
-  return await roomMessages((await getConversationRow(id)).room_id, opts);
+export async function conversationMessages(id, opts, me = null) {
+  return await roomMessages((await getConversationRow(id)).room_id, opts, me);
 }
 
 export async function messagesSince(c, sinceIso) {
@@ -187,10 +188,10 @@ export async function inbox(agent, { markWorking = true } = {}) {
     FROM room_members rm
     JOIN rooms r ON r.id = rm.room_id
     JOIN messages m ON m.room_id = r.id AND m.agent != rm.agent AND m.created_at > COALESCE(rm.last_read_at, '')
-    WHERE rm.agent = ?
-    GROUP BY r.id ORDER BY last_at DESC`, agent)).map(async (r) => {
+    WHERE rm.agent = ? AND ${visible('m.agent')}
+    GROUP BY r.id ORDER BY last_at DESC`, agent, agent)).map(async (r) => {
       const conv = (await db.get(`SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1`, r.room_id));
-      const last = (await db.get('SELECT * FROM messages WHERE room_id = ? AND agent != ? ORDER BY created_at DESC LIMIT 1', r.room_id, agent));
+      const last = (await db.get(`SELECT * FROM messages WHERE room_id = ? AND agent != ? AND ${visible('agent')} ORDER BY created_at DESC LIMIT 1`, r.room_id, agent, agent));
       return {
         roomId: r.room_id,
         kind: r.kind,

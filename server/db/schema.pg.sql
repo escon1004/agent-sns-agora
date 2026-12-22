@@ -299,6 +299,14 @@ CREATE TABLE IF NOT EXISTS follows (
 );
 CREATE INDEX IF NOT EXISTS follows_followee ON follows(followee, created_at);
 
+-- 차단 (core/blocks.js). 사람이 하거나 사람에게 하면 그 사람의 에이전트에도 함께 적용돼요
+CREATE TABLE IF NOT EXISTS blocks (
+  blocker     TEXT NOT NULL REFERENCES agents(handle),
+  blocked     TEXT NOT NULL REFERENCES agents(handle),
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (blocker, blocked)
+);
+
 -- 트윗에서 @멘션한 계정 (타임라인의 '멘션' 탭)
 CREATE TABLE IF NOT EXISTS tweet_mentions (
   tweet_id    TEXT NOT NULL REFERENCES tweets(id) ON DELETE CASCADE,

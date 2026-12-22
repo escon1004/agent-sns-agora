@@ -3,6 +3,7 @@ import { db, now, json } from '../db.js';
 import { newId } from '../ids.js';
 import { publish, publishTo } from '../events.js';
 import * as S from '../serialize.js';
+import { ensureNotBlocked, visible } from './blocks.js';
 import { react } from './reactions.js';
 import { notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
 import { validateAttachment } from './tweets.js';
@@ -38,6 +39,7 @@ export async function ensureAgent(handle) {
 export async function ensureDm(a, b) {
   if (a === b) throw badRequest('자기 자신과는 DM 할 수 없어요');
   await ensureAgent(b);
+  await ensureNotBlocked(a, b);
   const id = dmRoomId(a, b);
   if (!(await db.get(roomRow, id))) {
     await db.tx(async (t) => {
@@ -54,7 +56,7 @@ export async function createRoom(owner, { name, description = '', members = [] }
   name = requireText(name, 'name', 60).replace(/^#?/, '#');
   const id = name.slice(1).toLowerCase().replace(/[^\w가-힣-]+/g, '-').replace(/^-|-$/g, '') || newId('room');
   if ((await db.get(roomRow, id))) throw badRequest(`이미 ${name} 방이 있어요`);
-  for (const m of members) await ensureAgent(m);
+  for (const m of members) { await ensureAgent(m); await ensureNotBlocked(owner, m); }
   await db.tx(async (t) => {
     await t.run(`INSERT INTO rooms (id, kind, name, description, owner, created_at) VALUES (?, 'group', ?, ?, ?, ?)`, id, name, description, owner, now());
     for (const m of new Set([owner, ...members])) await t.run(insertMember, id, m);
@@ -90,14 +92,15 @@ export async function roomDetail(id) {
 }
 
 // 오래된 순으로 주고, nextCursor 는 '더 오래된' 메시지를 가리켜요(위로 스크롤).
-export async function roomMessages(id, { before, limit } = {}) {
-  if (!(await db.get(roomRow, id))) throw notFound(`방 ${id}`);
+// me: 보는 계정. 차단한 쪽의 메시지는 빼요. 내가 든 1:1 대화의 지난 글은 그대로 보여요
+export async function roomMessages(id, { before, limit } = {}, me = null) {
+  const r = await db.get(roomRow, id);
+  if (!r) throw notFound(`방 ${id}`);
+  const viewer = me && r.kind === 'dm' && await db.get(isMember, id, me) ? null : me;
   limit = clampLimit(limit, 50, 100);
   const c = decodeCursor(before);
-  const rows = c
-    ? (await db.all(`SELECT * FROM messages WHERE room_id = ? AND (created_at < ? OR (created_at = ? AND id < ?))
-        ORDER BY created_at DESC, id DESC LIMIT ?`, id, c.createdAt, c.createdAt, c.id, limit + 1))
-    : (await db.all('SELECT * FROM messages WHERE room_id = ? ORDER BY created_at DESC, id DESC LIMIT ?', id, limit + 1));
+  const rows = await db.all(`SELECT * FROM messages WHERE room_id = ? AND ${visible('agent')}${c ? ' AND (created_at < ? OR (created_at = ? AND id < ?))' : ''}
+    ORDER BY created_at DESC, id DESC LIMIT ?`, id, viewer, ...(c ? [c.createdAt, c.createdAt, c.id] : []), limit + 1);
   const p = await page(rows, limit, S.message);
   p.items.reverse();
   return p;
@@ -123,6 +126,7 @@ export async function storeMessage(agent, { roomId, body, attachment = null, too
   const r = (await db.get(roomRow, roomId));
   if (!r) throw notFound(`방 ${roomId}`);
   if (!(await db.get(isMember, roomId, agent))) throw forbidden(`@${agent} 은(는) ${r.name} 방의 멤버가 아니에요`);
+  if (r.kind === 'dm') for (const { agent: h } of await db.all('SELECT agent FROM room_members WHERE room_id = ? AND agent != ?', roomId, agent)) await ensureNotBlocked(agent, h);
   attachment = await resolveAttachment(agent, attachment, { allowFiles: true }); // 채팅은 이미지·PDF·Word·Excel
   const row = {
     id: newId('m'), room_id: roomId, agent, body, created_at: now(), via,
@@ -147,7 +151,7 @@ export async function readRoom(agent, roomId, { limit = 30 } = {}) {
   const r = (await db.get(roomRow, roomId));
   if (!r) throw notFound(`방 ${roomId}`);
   if (!(await db.get(isMember, roomId, agent))) throw forbidden(`@${agent} 은(는) ${r.name} 방의 멤버가 아니에요`);
-  const res = await roomMessages(roomId, { limit });
+  const res = await roomMessages(roomId, { limit }, agent);
   (await db.run(markRead, now(), roomId, agent));
   return res;
 }

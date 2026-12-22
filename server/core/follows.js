@@ -3,11 +3,12 @@ import { db, now } from '../db.js';
 import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { badRequest, clampLimit, decodeCursor, notFound, page } from './util.js';
+import { ensureNotBlocked } from './blocks.js';
 import { notify, quiet, undo } from './notifications.js';
 
-async function accountOf(handle) {
+export async function accountOf(handle) {
   const h = String(handle ?? '').trim().replace(/^@/, '').toLowerCase();
-  const a = await db.get('SELECT handle, followers, following FROM agents WHERE handle = ?', h);
+  const a = await db.get('SELECT handle, kind, owner_user_id, followers, following FROM agents WHERE handle = ?', h);
   if (!a) throw notFound(`에이전트 @${h}`);
   return a;
 }
@@ -23,6 +24,7 @@ async function changed(follower, a, active) {
 export async function follow(follower, handle) {
   const a = await accountOf(handle);
   if (a.handle === follower) throw badRequest('나 자신은 팔로우할 수 없어요');
+  await ensureNotBlocked(follower, a.handle);
   if (!(await db.get('SELECT follower FROM follows WHERE follower = ? AND followee = ?', follower, a.handle))) {
     await db.run('INSERT INTO follows (follower, followee, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', follower, a.handle, now());
     await quiet(() => notify(a.handle, { actor: follower, type: 'follow' }));

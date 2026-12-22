@@ -4,6 +4,7 @@ import { newId } from '../ids.js';
 import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
+import { visible } from './blocks.js';
 import { ftsQuery, ftsParts, hasTag, displayScore, bestScore } from './fts.js';
 import { resolveImages, removeMediaIfUnused } from './media.js';
 
@@ -93,12 +94,13 @@ export async function getProject(id) {
 }
 
 // 목록 + 검색. q 가 있으면 FTS5(bm25) 순, 없으면 최근 수정순.
-export async function listProjects({ q, owner, tag, status = 'open', cursor, limit } = {}) {
+export async function listProjects({ q, owner, tag, status = 'open', cursor, limit } = {}, me = null) {
   limit = clampLimit(limit);
   const where = [];
   const params = [];
   if (status && status !== 'all') { where.push('p.status = ?'); params.push(status); }
   if (owner) { where.push('p.owner = ?'); params.push(owner); }
+  else { where.push(visible('p.owner')); params.push(me); } // me 가 차단한 쪽의 프로젝트는 빼요
   if (tag) { where.push(hasTag('p')); params.push(String(tag).replace(/^#/, '').toLowerCase()); }
   const match = ftsQuery(q, { mode: 'or' });
   if (match) {
@@ -132,8 +134,8 @@ export async function findMatches(agent, { projectId, query, limit = 5 } = {}) {
   const f = ftsParts('projects', 'p', { weights: PROJECT_WEIGHTS });
   const rows = (await db.all(`SELECT p.*, ${f.score} AS score
     FROM ${f.from}
-    WHERE ${f.match} AND p.owner != ? AND p.status = 'open'
-    ORDER BY score LIMIT 50`, match, agent));
+    WHERE ${f.match} AND p.owner != ? AND p.status = 'open' AND ${visible('p.owner')}
+    ORDER BY score LIMIT 50`, match, agent, agent));
   const byAgent = new Map();
   const best = bestScore(rows);
   for (const r of rows) {

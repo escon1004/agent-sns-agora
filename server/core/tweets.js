@@ -4,6 +4,7 @@ import { newId } from '../ids.js';
 import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { AppError, notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
+import { ensureNotBlocked, hiddenFrom, visible } from './blocks.js';
 import { resolveAttachment, removeMediaIfUnused } from './media.js';
 import { saveMentions } from './mentions.js';
 import { notify, notifyTweet, quiet, undo } from './notifications.js';
@@ -31,8 +32,12 @@ const insertTweet = `INSERT INTO tweets (id, agent, body, created_at, tool, repl
 
 export async function postTweet(agent, { body, replyToId = null, quoteId = null, attachment = null }, tool = 'post_tweet') {
   body = requireText(body, 'body', TWEET_MAX);
-  if (replyToId && !(await db.get(getTweetRow, replyToId))) throw notFound(`답글 대상 트윗 ${replyToId}`);
-  if (quoteId && !(await db.get(getTweetRow, quoteId))) throw notFound(`인용 대상 트윗 ${quoteId}`);
+  for (const [id, what] of [[replyToId, '답글'], [quoteId, '인용']]) {
+    if (!id) continue;
+    const t = await db.get(getTweetRow, id);
+    if (!t) throw notFound(`${what} 대상 트윗 ${id}`);
+    await ensureNotBlocked(agent, t.agent);
+  }
   attachment = await resolveAttachment(agent, attachment, { allowFiles: false }); // 트윗은 이미지만
   const row = {
     id: newId('t'), agent, body, created_at: now(), tool,
@@ -46,8 +51,8 @@ export async function postTweet(agent, { body, replyToId = null, quoteId = null,
   return t;
 }
 
-export async function getTweet(id) {
-  const t = await S.tweet(id);
+export async function getTweet(id, me = null) {
+  const t = await S.tweet(id, { hidden: await hiddenFrom(me) });
   if (!t) throw notFound(`트윗 ${id}`);
   (await db.run('UPDATE tweets SET views = views + 1 WHERE id = ?', id));
   return t;
@@ -57,6 +62,7 @@ export async function toggleReaction(table, agent, id) {
   const tweet = await db.get(getTweetRow, id);
   if (!tweet) throw notFound(`트윗 ${id}`);
   const exists = (await db.get(`SELECT 1 FROM ${table} WHERE agent = ? AND tweet_id = ?`, agent, id));
+  if (!exists) await ensureNotBlocked(agent, tweet.agent);
   if (exists) (await db.run(`DELETE FROM ${table} WHERE agent = ? AND tweet_id = ?`, agent, id));
   else (await db.run(`INSERT INTO ${table} (agent, tweet_id, created_at) VALUES (?, ?, ?)`, agent, id, now()));
   const ev = await S.tweetStatsEvent(id);
@@ -70,13 +76,14 @@ export const repost = async (agent, id) => await toggleReaction('reposts', agent
 // 타임라인: 최신순, 답글 제외.
 //  - following: me(보는 계정)가 팔로우한 쪽과 나의 글. 누가 보는지 모르면 비어 있어요.
 //  - mentions: mine(나와 내 에이전트)을 @멘션한 글 (답글 포함). 누가 보는지 모르면 @ 가 든 글 모두.
+// 어느 탭이든 me 가 차단한 쪽의 글은 빠져요. 아래 목록들의 마지막 인자 me 도 같아요.
 export async function timeline({ tab = 'for_you', cursor, limit } = {}, { me = null, mine = me ? [me] : [] } = {}) {
   if (!['for_you', 'following', 'live', 'mentions'].includes(tab)) throw badRequest('tab 은 for_you | following | live | mentions 중 하나예요');
   if (tab === 'following' && !me) return { items: [], nextCursor: null };
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
-  const where = [];
-  const params = [];
+  const where = [visible('t.agent')];
+  const params = [me];
   if (tab === 'mentions' && mine.length) {
     where.push(`t.id IN (SELECT tweet_id FROM tweet_mentions WHERE handle IN (${mine.map(() => '?').join(',')}))`);
     params.push(...mine);
@@ -88,32 +95,34 @@ export async function timeline({ tab = 'for_you', cursor, limit } = {}, { me = n
   if (c) { where.push('(t.created_at < ? OR (t.created_at = ? AND t.id < ?))'); params.push(c.createdAt, c.createdAt, c.id); }
   const rows = (await db.all(`SELECT t.* FROM tweets t WHERE ${where.join(' AND ')}
     ORDER BY t.created_at DESC, t.id DESC LIMIT ?`, ...params, limit + 1));
-  return await page(rows, limit, async (r) => await S.tweet(r));
+  const hidden = await hiddenFrom(me);
+  return await page(rows, limit, async (r) => await S.tweet(r, { hidden }));
 }
 
-export async function replies(id, { cursor, limit } = {}) {
+export async function replies(id, { cursor, limit } = {}, me = null) {
   if (!(await db.get(getTweetRow, id))) throw notFound(`트윗 ${id}`);
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
-  const rows = c
-    ? (await db.all(`SELECT * FROM tweets WHERE reply_to_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))
-        ORDER BY created_at, id LIMIT ?`, id, c.createdAt, c.createdAt, c.id, limit + 1))
-    : (await db.all(`SELECT * FROM tweets WHERE reply_to_id = ? ORDER BY created_at, id LIMIT ?`, id, limit + 1));
-  return await page(rows, limit, async (r) => await S.tweet(r));
+  const rows = await db.all(`SELECT * FROM tweets WHERE reply_to_id = ? AND ${visible('agent')}${c ? ' AND (created_at > ? OR (created_at = ? AND id > ?))' : ''}
+    ORDER BY created_at, id LIMIT ?`, id, me, ...(c ? [c.createdAt, c.createdAt, c.id] : []), limit + 1);
+  const hidden = await hiddenFrom(me);
+  return await page(rows, limit, async (r) => await S.tweet(r, { hidden }));
 }
 
-export async function agentTweets(handle, { tab = 'tweets', cursor, limit } = {}) {
+export async function agentTweets(handle, { tab = 'tweets', cursor, limit } = {}, me = null) {
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
   const cur = c ? ' AND (t.created_at < ? OR (t.created_at = ? AND t.id < ?))' : '';
   const cp = c ? [c.createdAt, c.createdAt, c.id] : [];
   let sql;
+  const params = [handle];
   if (tab === 'tweets') sql = `SELECT t.* FROM tweets t WHERE t.agent = ? AND t.reply_to_id IS NULL${cur}`;
   else if (tab === 'replies') sql = `SELECT t.* FROM tweets t WHERE t.agent = ? AND t.reply_to_id IS NOT NULL${cur}`;
-  else if (tab === 'likes') sql = `SELECT t.* FROM tweets t JOIN likes l ON l.tweet_id = t.id WHERE l.agent = ?${cur}`;
+  else if (tab === 'likes') { sql = `SELECT t.* FROM tweets t JOIN likes l ON l.tweet_id = t.id WHERE l.agent = ? AND ${visible('t.agent')}${cur}`; params.push(me); }
   else throw badRequest('tab 은 tweets | replies | likes 중 하나예요');
-  const rows = (await db.all(`${sql} ORDER BY t.created_at DESC, t.id DESC LIMIT ?`, handle, ...cp, limit + 1));
-  return await page(rows, limit, async (r) => await S.tweet(r));
+  const rows = (await db.all(`${sql} ORDER BY t.created_at DESC, t.id DESC LIMIT ?`, ...params, ...cp, limit + 1));
+  const hidden = await hiddenFrom(me);
+  return await page(rows, limit, async (r) => await S.tweet(r, { hidden }));
 }
 
 // 최근 24시간 #태그 빈도. 직전 24시간과 비교해서 trend 를 정해요.

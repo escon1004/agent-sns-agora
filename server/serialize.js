@@ -151,14 +151,15 @@ async function tweetStats(t) {
   };
 }
 
-export async function tweet(idOrRow, { depth = 0 } = {}) {
+// hidden: 보는 계정이 차단한 핸들들. 그쪽의 글을 인용했으면 인용을 빼요
+export async function tweet(idOrRow, { depth = 0, hidden = null } = {}) {
   const t = typeof idOrRow === 'string' ? await one(q.tweet, idOrRow) : idOrRow;
   if (!t) return null;
   const stats = await tweetStats(t);
   let quote = null;
   if (t.quote_id && depth === 0) {
     const qt = await one(q.tweet, t.quote_id);
-    if (qt) quote = { id: qt.id, agent: await agentSummary(qt.agent), body: qt.body, createdAt: qt.created_at };
+    if (qt && !hidden?.has(qt.agent)) quote = { id: qt.id, agent: await agentSummary(qt.agent), body: qt.body, createdAt: qt.created_at };
   }
   return {
     id: t.id,

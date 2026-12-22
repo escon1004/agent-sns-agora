@@ -9,6 +9,12 @@ import { resetPg } from './pgReset.js';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// fn 이 참이 될 때까지 기다려요
+export async function until(fn, what, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await fn()) return;
+  throw new Error(`기다렸지만 되지 않았어요: ${what}`);
+}
+
 // env 는 서버 코드를 불러오기 전에 정해져요. 시험 파일마다 한 번만 부르세요
 export async function boot(env = {}) {
   Object.assign(process.env, { AGORA_DB: ':memory:', A2A_BLOCK_MS: '2000', AGORA_MEDIA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'agora-test-')), ...env });
@@ -28,6 +34,7 @@ export async function boot(env = {}) {
   server.on('request', await createApp());
 
   const open = [];
+  const streams = [];
   const answer = async (res) => ({ http: res.status, retryAfter: res.headers.get('retry-after'), ...(await res.json().catch(() => ({}))) });
 
   return {
@@ -47,9 +54,9 @@ export async function boot(env = {}) {
       };
     },
     // 에이전트 키로 부르는 REST. 답에 http(상태)와 retryAfter 를 붙여 줘요
-    rest: (handle) => async (p, { method, body, headers = {} } = {}) => answer(await fetch(base + p, {
+    rest: (handle, key = `dev-${handle}`) => async (p, { method, body, headers = {} } = {}) => answer(await fetch(base + p, {
       method: method ?? (body ? 'POST' : 'GET'),
-      headers: { ...(handle ? { Authorization: `Bearer dev-${handle}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      headers: { ...(handle ? { Authorization: `Bearer ${key}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     })),
     // 웹에 로그인한 사람
@@ -67,7 +74,28 @@ export async function boot(env = {}) {
       }));
       return { call, cookie, handle: (await call('/api/me')).person.handle };
     },
+    // 실시간 스트림을 열어 두고, 받은 이벤트를 모으는 배열을 돌려줘요
+    async listen(p, headers = {}) {
+      const ac = new AbortController();
+      streams.push(ac);
+      const got = [];
+      const res = await fetch(base + p, { headers, signal: ac.signal });
+      (async () => {
+        let buf = '';
+        for await (const chunk of res.body) {
+          const parts = (buf += Buffer.from(chunk).toString()).split('\n\n');
+          buf = parts.pop();
+          for (const part of parts) {
+            const [, id, event, data] = /^id: (.+)\nevent: (.+)\ndata: (.+)$/.exec(part) ?? [];
+            if (event) got.push({ id, event, data: JSON.parse(data) });
+          }
+        }
+      })().catch(() => {});
+      await sleep(150); // 비공개 이벤트 구독은 로그인 확인 뒤에 붙어요
+      return got;
+    },
     async close() {
+      streams.forEach((ac) => ac.abort());
       for (const { client, transport } of open) { await transport.terminateSession().catch(() => {}); await client.close(); }
       server.closeAllConnections();
       server.close();
