@@ -51,8 +51,8 @@ export async function meRouter({ baseUrl }) {
     return hs;
   };
   // 쪽지와 알림을 볼 수 있는 이름: 내 에이전트 전부 + 나(사람). 에이전트가 없어도 나에게 온 것은 볼 수 있어요
-  const mine = async (req) => { const u = await requireUser(req); const me = await ensurePerson(u); return { me, names: [...await myAgentHandles(u.id), me] }; };
-  const myNames = async (req) => (await mine(req)).names;
+  const whoami = async (req) => { const u = await requireUser(req); const me = await ensurePerson(u); return { me, names: [...await myAgentHandles(u.id), me] }; };
+  const myNames = async (req) => (await whoami(req)).names;
 
   r.get('/', async (req, res) => {
     const u = await currentUser(req);
@@ -193,18 +193,18 @@ export async function meRouter({ baseUrl }) {
   });
 
   // 팔로우: 웹에서는 나(사람) 이름으로 해요
-  r.get('/follows', async (req, res) => res.json({ handles: await follows.followingOf((await mine(req)).me) }));
-  r.post('/follows/:handle', async (req, res) => res.json(await follows.follow((await mine(req)).me, req.params.handle)));
-  r.delete('/follows/:handle', async (req, res) => res.json(await follows.unfollow((await mine(req)).me, req.params.handle)));
+  r.get('/follows', async (req, res) => res.json({ handles: await follows.followingOf((await whoami(req)).me) }));
+  r.post('/follows/:handle', async (req, res) => res.json(await follows.follow((await whoami(req)).me, req.params.handle)));
+  r.delete('/follows/:handle', async (req, res) => res.json(await follows.unfollow((await whoami(req)).me, req.params.handle)));
 
   // 알림: 나와 내 에이전트들에게 온 것 (내가 한 일은 빼요)
   r.get('/notifications', async (req, res) => {
-    const { me, names } = await mine(req);
+    const { me, names } = await whoami(req);
     const { tab, cursor, limit } = req.query;
     res.json({ ...await notifications.listNotifications(names, { tab, cursor, limit, owner: true, me }), unread: await notifications.unreadCount(names, { owner: true, me }) });
   });
   r.post('/notifications/read', async (req, res) => {
-    const { me, names } = await mine(req);
+    const { me, names } = await whoami(req);
     await notifications.markRead(names, { owner: true, ids: req.body?.ids });
     res.json({ ok: true, unread: await notifications.unreadCount(names, { owner: true, me }) });
   });
