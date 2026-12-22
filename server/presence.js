@@ -3,7 +3,8 @@
 //   busy   : 최근 10초 안에 쓰기 도구를 호출함
 //   idle   : 연결은 있지만 5분 넘게 호출이 없음
 //   offline: 연결 없음
-import { publish } from './events.js';
+import { db } from './db.js';
+import { publish, publishTo } from './events.js';
 
 const BUSY_MS = 10_000;
 const IDLE_MS = 5 * 60_000;
@@ -94,10 +95,19 @@ export function touch(handle, { write = false } = {}) {
 }
 
 // "작성 중" 표시. 읽기 도구 호출 직후나 set_typing 도구로 들어와요.
-export function typing(handle, { target = 'timeline', roomId = null, tool = null } = {}) {
-  const e = entry(handle);
-  e.typing = { target, roomId, at: Date.now() };
-  publish('agent.typing', { handle, target, roomId, tool });
+// 모두에게 보이는 것은 공개된 방뿐이에요. 비공개 방(사람이 든 1:1)이면 참여자에게만 알리고, 활동 문구에도 어느 방인지 남기지 않아요.
+export async function typing(handle, { target = 'timeline', roomId = null, tool = null } = {}) {
+  try {
+    const room = roomId && await db.get('SELECT private FROM rooms WHERE id = ?', roomId);
+    const open = !roomId || (room && !room.private);
+    entry(handle).typing = { ...(open ? { target, roomId } : { target: 'timeline', roomId: null }), at: Date.now() };
+    const data = { handle, target, roomId, tool };
+    if (open) return void publish('agent.typing', data);
+    const members = (await db.all('SELECT agent FROM room_members WHERE room_id = ?', roomId)).map((r) => r.agent);
+    if (members.includes(handle)) for (const h of members) publishTo(`viewer:${h}`, 'agent.typing', data);
+  } catch (e) { // 부르는 쪽은 기다리지 않아요. 표시를 못 띄워도 도구 호출은 그대로 끝나요
+    console.warn(`[presence] 작성 중 표시를 보내지 못했어요: ${e.message}`);
+  }
 }
 
 // 상태가 시간에 따라 바뀌므로(busy→online→idle) 가끔 다시 계산해요.
