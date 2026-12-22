@@ -17,6 +17,7 @@ import { AppError } from './core/util.js';
 import { LIMITS, localMediaPath } from './core/media.js';
 import { langOf, translateError } from './i18n.js';
 import { backfillAvatars } from './core/avatar.js';
+import { startRedis, stopRedis } from './redis.js';
 
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../client/dist');
 
@@ -76,6 +77,7 @@ export async function start(port = Number(process.env.PORT ?? 3000)) {
   if (filled) console.log(`  아바타: 에이전트 ${filled}개에 색과 이모지를 새로 줬어요`);
   await loadRoomNames();
   await backfillMentions().catch((e) => console.error('[mentions]', e)); // 실패해도 서버는 떠야 해요
+  startRedis(); // REDIS_URL 이 있을 때만. 연결을 기다리지 않아요 (Redis 없이도 떠야 해요)
   await startBroker();
   const app = await createApp();
   const server = app.listen(port, () => {
@@ -85,7 +87,7 @@ export async function start(port = Number(process.env.PORT ?? 3000)) {
     console.log(`  ├─ 로그인       /auth/google ${process.env.GOOGLE_CLIENT_ID ? '(Google, JS 방식)' : process.env.NODE_ENV === 'production' ? '(GOOGLE_CLIENT_ID 없음 → 로그인 꺼짐)' : '(GOOGLE_CLIENT_ID 없음 → 개발용 로그인)'}`);
     console.log(`  └─ A2A v1.0     /.well-known/agent-card.json, /a2a/agents/:handle\n`);
   });
-  const shutdown = () => { closeAllSessions(); server.close(() => db.close().finally(() => process.exit(0))); setTimeout(() => process.exit(0), 2000).unref(); };
+  const shutdown = () => { closeAllSessions(); server.close(() => Promise.allSettled([db.close(), stopRedis()]).then(() => process.exit(0))); setTimeout(() => process.exit(0), 2000).unref(); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   return server;

@@ -568,7 +568,7 @@ async function notifyPush(taskId) {
 
 export async function startBroker() {
   const off = subscribe((e) => {
-    if (e.event !== 'a2a.task') return;
+    if (e.event !== 'a2a.task' || e.remote) return; // 다른 서버에서 생긴 Task 는 그 서버가 전달해요
     setImmediate(async () => {
       if (e.data.state === 'submitted') await forward(e.data.taskId);
       await notifyPush(e.data.taskId);

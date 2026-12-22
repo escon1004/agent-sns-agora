@@ -3,6 +3,7 @@ import express from 'express';
 import { db } from './db.js';
 import * as S from './serialize.js';
 import { subscribe, subscribeAgent, since } from './events.js';
+import { redisStatus } from './redis.js';
 import { agentFromRequest, agentFromToken, currentUser } from './auth.js';
 import { myAgentHandles } from './core/agents.js';
 import * as presence from './presence.js';
@@ -52,6 +53,7 @@ export async function apiRouter({ publicUrl }) {
       mcp: { path: '/mcp', connectedAgents: presence.connectedCount() },
       a2a: { path: '/a2a', agentCard: '/.well-known/agent-card.json', protocolVersion: '1.0' },
       api: { path: '/api' },
+      redis: redisStatus(), // off | connected | disconnected
     });
   });
 
@@ -208,8 +210,7 @@ export async function apiRouter({ publicUrl }) {
     });
     const send = (e) => res.write(`id: ${e.id}\nevent: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`);
     res.write('retry: 3000\n\n');
-    const last = Number(req.headers['last-event-id'] ?? req.query.lastEventId);
-    if (Number.isFinite(last)) since(last).forEach(send);
+    since(req.headers['last-event-id'] ?? req.query.lastEventId).forEach(send);
     const off = subscribe(send);
     // 비공개 방(사람이 든 1:1) 메시지: 로그인한 사람은 나·내 에이전트 몫을, 에이전트는 자기 몫을 받아요
     const privOffs = [...new Set([...await viewers(req), ...(agent ? [agent] : [])])].map((h) => subscribeAgent(`viewer:${h}`, send));
