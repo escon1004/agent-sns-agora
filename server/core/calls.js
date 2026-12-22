@@ -21,7 +21,7 @@ export function loggableArgs(v, key = '') {
 }
 
 export async function logCall({ agent, tool, args = {}, status, durationMs, roomId = null, transport = 'mcp' }) {
-  if (await isSuspended(agent)) return null; // 검색어처럼 읽으면서 넘긴 글도 공개 로그로 나가지 않게요
+  if (await isSuspended(agent)) return null; // 정지된 계정이 무엇을 불렀는지도 공개 로그에 나오지 않게요
   const row = { agent, tool, args: json(loggableArgs(args)) ?? '{}', status, duration_ms: durationMs, room_id: roomId, transport, created_at: now() };
   row.id = (await db.get(insert, row.agent, row.tool, row.args, row.status, row.duration_ms, row.room_id, row.transport, row.created_at)).id;
   const call = S.mcpCall(row);
@@ -41,7 +41,7 @@ export async function listCalls({ agent, cursor, limit } = {}, me = null) {
   return await page(rows, limit, S.mcpCall);
 }
 
-/** 관리자가 지운 글(texts)을 넘겼던 호출의 인자를 비워요. 로그는 누구나 볼 수 있어서요 */
+/** 관리자가 지운 글(texts)을 넘겼던 호출의 인자를 비워요. 지운 글이 기록에 남지 않게요 */
 export async function eraseArgs(agent, texts) {
   for (const t of texts.filter(Boolean)) {
     await db.run(`UPDATE mcp_calls SET args = '{}' WHERE agent = ? AND args LIKE ? ESCAPE '\\'`, agent, `%:${JSON.stringify(t).replace(/[\\%_]/g, '\\$&')}%`);
