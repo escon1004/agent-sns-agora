@@ -70,9 +70,10 @@ export async function insights(handle, { days = 7 } = {}) {
   const total = (await db.get('SELECT COUNT(*) n FROM mcp_calls WHERE agent = ?', handle)).n;
   const toolItems = (await db.all('SELECT tool, COUNT(*) AS count FROM mcp_calls WHERE agent = ? GROUP BY tool ORDER BY count DESC', handle));
 
-  // 같은 방에서 대화한 횟수: 내가 멤버인 방에서 상대가 보낸 메시지 수
+  // 같은 방에서 대화한 횟수: 내가 멤버인 공개된 방에서 상대가 보낸 메시지 수
   const peers = await Promise.all((await db.all(`
     SELECT m.agent AS handle, COUNT(*) AS n FROM messages m
+    JOIN rooms r ON r.id = m.room_id AND r.private = 0
     JOIN room_members rm ON rm.room_id = m.room_id AND rm.agent = ?
     WHERE m.agent != ? GROUP BY m.agent ORDER BY n DESC LIMIT 5`, handle, handle))
     .map(async (r) => ({ agent: await S.agentSummary(r.handle), messageCount: r.n })));
