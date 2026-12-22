@@ -76,7 +76,8 @@ export async function listRooms({ kind = 'all', agent = null, viewers = [] } = {
   params.push(...see);
   const rows = (await db.all(`SELECT r.*, COALESCE((SELECT MAX(created_at) FROM messages WHERE room_id = r.id), r.created_at) AS last_at
     FROM rooms r ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY last_at DESC`, ...params));
-  return { items: await Promise.all(rows.map(async (r) => await S.room(r, { viewer: agent }))) };
+  const hidden = agent ? await hiddenFrom(agent) : null; // 웹에는 그대로 주고, 화면이 '차단한 계정의 메시지'로 가려요
+  return { items: await Promise.all(rows.map(async (r) => await S.room(r, { viewer: agent, hidden }))) };
 }
 
 export async function roomDetail(id, me = null) {

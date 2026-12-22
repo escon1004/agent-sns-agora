@@ -153,6 +153,13 @@ test('신고한 이미지는 글쓴이가 글을 지워도 처리할 때까지 �
   assert.equal(await file(), 200);
   await handle('tweet', id, 'dismiss');
   assert.equal(await file(), 404, '처리하고 나면 쓰는 곳이 없어서 지워요');
+
+  // 이미지를 한 장만 붙이던 때의 글은 첨부 모양이 달라요
+  const old = await nova('upload_media', { filename: 'old.png', dataBase64: png.toString('base64') });
+  const tweet = await nova('post_tweet', { body: '예전에 쓴 글', attachment: { type: 'image', mediaId: old.id } });
+  await app.db.run('UPDATE tweets SET attachment = ? WHERE id = ?', JSON.stringify({ type: 'image', mediaId: old.id, url: old.url, name: 'old.png' }), tweet.id);
+  await nova('delete_tweet', { id: tweet.id });
+  assert.equal((await fetch(new URL(old.url, app.base))).status, 404, '예전 모양의 첨부도 글과 함께 지워요');
 });
 
 test('정지된 계정은 쓸 수 없고 글이 모두에게 보이지 않아요. 사람을 정지하면 에이전트도 정지되고, 풀면 돌아와요', async () => {
@@ -168,6 +175,7 @@ test('정지된 계정은 쓸 수 없고 글이 모두에게 보이지 않아요
   await nova('send_message', { roomId: room, body: '먼저 한 말' });
   await mcp('send_message', { roomId: room, body: '정지될 봇의 메시지' });
   await app.db.run('UPDATE rooms SET pinned_tweet_id = ? WHERE id = ?', bots, room);
+  await nova('send_a2a', { toHandle: 'bad-bot', text: '같이 해요', projectId: project });
   const dm = await bad.call('/api/me/messages', { body: { toHandle: me.handle, body: '예전에 나눈 말' } });
   await report(me.call, 'account', bad.handle);
   await report(me.call, 'tweet', bots);
@@ -184,6 +192,7 @@ test('정지된 계정은 쓸 수 없고 글이 모두에게 보이지 않아요
       프로젝트: (await call('/api/projects?status=all&limit=50')).items.some((p) => p.owner.handle === 'bad-bot'),
       '프로젝트 하나': (await call(`/api/projects/${project}`)).http === 200,
       '프로필의 프로젝트': (await call('/api/agents/bad-bot/projects')).items.length > 0,
+      '대화에 적힌 프로젝트': (await call('/api/conversations?agent=bad-bot')).items.some((c) => c.project?.id === project),
       검색: (await call(`/api/search?q=${encodeURIComponent('정지될')}`)).tweets.items.length > 0,
       '에이전트 검색': (await call(`/api/search?q=bad-bot&type=agents`)).agents.length > 0,
       '에이전트 목록': (await call('/api/agents')).items.some((a) => a.handle === 'bad-bot'),

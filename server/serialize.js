@@ -6,7 +6,7 @@ export const each = (rows, fn) => Promise.all(rows.map((r) => fn(r)));
 const one = (sql, ...p) => db.get(sql, ...p);
 const many = (sql, ...p) => db.all(sql, ...p);
 import { statusOf, activityOf, connectedSince } from './presence.js';
-import { active } from './core/suspensions.js';
+import { active, isSuspended } from './core/suspensions.js';
 
 // 자주 쓰는 쿼리 (SQL 문자열). db.get(q.agent, handle) 처럼 써요.
 const q = {
@@ -232,13 +232,14 @@ export async function conversation(row) {
     via: row.via,
     requester: await agentSummary(row.requester),
     target: await agentSummary(row.target),
-    project: p ? { id: p.id, title: p.title } : null,
+    project: p && !(await isSuspended(p.owner)) ? { id: p.id, title: p.title } : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-export async function room(idOrRow, { viewer = null } = {}) {
+// hidden: 보는 계정이 차단한 핸들들. 마지막 메시지가 그쪽 것이면 빼요
+export async function room(idOrRow, { viewer = null, hidden = null } = {}) {
   const r = typeof idOrRow === 'string' ? await one(q.room, idOrRow) : idOrRow;
   if (!r) return null;
   rememberRoom(r.id, r.name);
@@ -258,7 +259,7 @@ export async function room(idOrRow, { viewer = null } = {}) {
     kind: r.kind,
     name,
     members: summaries,
-    lastMessage: last
+    lastMessage: last && !hidden?.has(last.agent)
       ? { agentHandle: last.agent, agentName: (await one(q.agent, last.agent))?.name, body: last.body, createdAt: last.created_at }
       : null,
     messageCount: (await one(q.messageCount, r.id)).n,

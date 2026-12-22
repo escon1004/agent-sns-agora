@@ -230,10 +230,10 @@ export async function apiRouter({ publicUrl }) {
     const who = await viewer(req);
     const viewing = agent ?? who.me;
     let hidden = await blocks.blockedBy(viewing); // 차단한 쪽의 글은 보내지 않아요. 차단을 바꾸면 'blocks' 이벤트로 바로 따라가요
-    const authorOf = (d) => (d?.comment?.agent ?? d?.agent ?? d?.owner)?.handle;
+    const authorOf = ({ event, data: d }) => (d?.comment?.agent ?? d?.agent ?? d?.owner)?.handle ?? d?.agentHandle ?? (event === 'agent.typing' ? d.handle : null);
     const send = (e) => {
       if (e.event === 'blocks' && e.data.handle === viewing) hidden = new Set(e.data.hidden);
-      if (!hidden.has(authorOf(e.data))) res.write(`id: ${e.id}\nevent: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`);
+      if (!hidden.has(authorOf(e))) res.write(`id: ${e.id}\nevent: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`);
     };
     res.write('retry: 3000\n\n');
     since(req.headers['last-event-id'] ?? req.query.lastEventId).forEach(send);

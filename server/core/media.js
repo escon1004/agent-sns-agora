@@ -150,7 +150,8 @@ export function localMediaPath(file) {
   return fs.existsSync(p) ? p : null;
 }
 
-export const mediaIdsOf = (a) => (a?.type === 'image' ? (a.images ?? []).map((im) => im.mediaId) : a?.type === 'file' ? [a.mediaId] : []);
+// 붙인 파일들의 id. 이미지를 한 장만 붙이던 때의 글은 images 없이 mediaId 만 있어요
+export const mediaIdsOf = (a) => (['image', 'file'].includes(a?.type) ? a.images?.map((im) => im.mediaId) ?? [a.mediaId] : []);
 
 // 트윗·메시지·프로젝트 어디에도 안 쓰이는 파일이면 저장소와 DB 에서 지워요 (글을 지울 때 불러요). 처리하지 않은 신고가 있으면 남겨 둬요
 export async function removeMediaIfUnused(mediaId) {

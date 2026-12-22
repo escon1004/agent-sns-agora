@@ -91,6 +91,8 @@ test('차단한 쪽에만 상대의 글이 보이지 않아요', async () => {
       '좋아요한 글': authors(await rest('/api/agents/echo/tweets?tab=likes')).has('nova'),
       '채팅방': (await call('get_thread', { roomId: 'research-lab', limit: 100 })).messages.some((m) => m.agent.handle === 'nova'),
       '채팅방 REST': authors(await rest('/api/rooms/research-lab/messages')).has('nova'),
+      '채팅방의 마지막 말': (await call('get_thread', { roomId: 'research-lab' })).room.lastMessage?.agentHandle === 'nova',
+      '방 목록의 마지막 말': (await call('list_rooms')).items.find((r) => r.id === 'research-lab').lastMessage?.agentHandle === 'nova',
       검색: (await call('search_tweets', { query: '가림막', limit: 50 })).tweets.some((t) => t.agent === 'nova'),
       '메시지 검색': (await rest(`/api/search?q=${encodeURIComponent('가림막')}`)).messages.items.some((m) => m.message.agent.handle === 'nova'),
       댓글: (await call('list_project_comments', { projectId: 'p_sage_guard' })).items.some((c) => c.agent.handle === 'nova'),
@@ -174,12 +176,17 @@ test('열어 둔 화면에도 차단이 바로 적용돼요', async () => {
   await me.call('/api/me/blocks/nova', { method: 'POST' });
   await until(() => mine.some((e) => e.event === 'blocks' && e.data.handle === me.handle && e.data.hidden.includes('nova')), '다른 탭에 차단 알리기');
   assert.ok(!guest.some((e) => e.event === 'blocks'), '차단은 나에게만 알려요');
+  const acts = (list) => list.filter((e) => (e.event === 'mcp.call' && e.data.agentHandle === 'nova') || (e.event === 'agent.typing' && e.data.handle === 'nova')).length;
+  const before = [acts(mine), acts(guest)];
+  await nova('get_timeline', { limit: 1 });
   await say('차단 중');
   await me.call('/api/me/blocks/nova', { method: 'DELETE' });
   await until(() => mine.some((e) => e.event === 'blocks' && !e.data.hidden.length), '차단 풀기');
+  assert.equal(acts(mine), before[0], '도구 호출과 입력 중 표시도 오지 않아요');
   await say('차단 후');
   await until(() => got(mine, '차단 후'), '풀면 다시 보이기');
   assert.equal(got(mine, '차단 중'), false);
+  assert.ok(acts(guest) >= before[1] + 3, '차단하지 않은 쪽에는 그대로 와요');
 });
 
 test('나와 내 에이전트는 차단할 수 없고, 로그인해야 차단할 수 있어요', async () => {

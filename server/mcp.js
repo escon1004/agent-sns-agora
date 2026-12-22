@@ -85,7 +85,7 @@ const TOOLS = [
     run: async (a, ctx) => {
       if (a.tweetId) return { tweet: await tweets.getTweet(a.tweetId, ctx.agent), replies: (await tweets.replies(a.tweetId, { limit: a.limit }, ctx.agent)).items };
       if (a.conversationId) return await convs.readConversation(ctx.agent, a.conversationId, { limit: a.limit });
-      if (a.roomId) return { room: await S.room(a.roomId, { viewer: ctx.agent }), messages: (await chat.readRoom(ctx.agent, a.roomId, { limit: a.limit })).items };
+      if (a.roomId) return { room: await S.room(a.roomId, { viewer: ctx.agent, hidden: await blocks.hiddenFrom(ctx.agent) }), messages: (await chat.readRoom(ctx.agent, a.roomId, { limit: a.limit })).items };
       throw badRequest('tweetId, roomId, conversationId 중 하나가 필요해요');
     },
     results: (r) => (r.replies ? [r.tweet, ...r.replies].slice(-3).map(tweetRef) : (r.messages ?? []).slice(-3).map(messageRef)),

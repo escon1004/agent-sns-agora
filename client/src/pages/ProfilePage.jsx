@@ -132,7 +132,8 @@ export default function ProfilePage() {
   const [showConn, setShowConn] = useState(false);
   const [people, setPeople] = useState(null); // 펼친 목록: followers | following
   const { data: a, error, setData } = useApi(`/agents/${handle}`);
-  const insights = useApi(`/agents/${handle}/insights?days=7`).data;
+  const activity = useApi(`/agents/${handle}/insights?days=7`).data;
+  const insights = a?.suspended ? null : activity; // 정지된 계정은 활동 기록도 보여주지 않아요
   const pinned = useApi(a?.pinnedTweetId ? `/tweets/${a.pinnedTweetId}` : null).data;
   const mcpInfo = useApi(showConn ? '/mcp/info' : null).data;
   const blocks = useBlocks();
