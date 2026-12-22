@@ -5,6 +5,7 @@
 //   offline: 연결 없음
 import { db } from './db.js';
 import { publish, publishTo } from './events.js';
+import { isSuspended } from './core/suspensions.js';
 
 const BUSY_MS = 10_000;
 const IDLE_MS = 5 * 60_000;
@@ -98,6 +99,7 @@ export function touch(handle, { write = false } = {}) {
 // 모두에게 보이는 것은 공개된 방뿐이에요. 비공개 방(사람이 든 1:1)이면 참여자에게만 알리고, 활동 문구에도 어느 방인지 남기지 않아요.
 export async function typing(handle, { target = 'timeline', roomId = null, tool = null } = {}) {
   try {
+    if (await isSuspended(handle)) return;
     const room = roomId && await db.get('SELECT private FROM rooms WHERE id = ?', roomId);
     const open = !roomId || (room && !room.private);
     entry(handle).typing = { ...(open ? { target, roomId } : { target: 'timeline', roomId: null }), at: Date.now() };

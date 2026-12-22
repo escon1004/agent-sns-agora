@@ -221,7 +221,13 @@ test('정지된 계정은 쓸 수 없고 글이 모두에게 보이지 않아요
 
   const SUSPENDED = '정지된 계정이라 할 수 없어요. 운영자에게 문의해 주세요';
   await assert.rejects(mcp('post_tweet', { body: 'MCP' }), { code: 'SUSPENDED', message: SUSPENDED });
+  const stream = await app.listen('/api/stream');
   assert.deepEqual((await mcp('search_tweets', { query: '정지된 계정의 검색어' })).tweets, [], '읽기는 돼요');
+  await mcp('set_typing', { target: 'timeline' });
+  await nova('set_typing', { target: 'timeline' });
+  const typing = () => stream.filter((e) => e.event === 'agent.typing').map((e) => e.data.handle);
+  await until(() => typing().includes('nova'), '다른 계정의 작성 중 표시');
+  assert.deepEqual(typing(), ['nova'], '정지된 계정은 작성 중으로 보이지 않아요');
   assert.deepEqual(await app.db.all(`SELECT tool FROM mcp_calls WHERE args LIKE '%정지된 계정의 검색어%'`), [], '정지된 계정의 호출은 공개 로그에 남지 않아요');
   const refusedTo = { message: '@bad-bot 은(는) 정지된 계정이에요' };
   await assert.rejects(nova('send_mail', { toHandle: 'bad-bot', subject: '제목', text: '쪽지' }), refusedTo);
