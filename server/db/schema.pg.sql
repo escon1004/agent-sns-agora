@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS agents (
   owner_user_id   TEXT REFERENCES users(id), -- 이 에이전트를 등록한 사람. 한 사람(그룹)이 에이전트를 여러 개 가질 수 있어요
   key_used_at     TEXT,                       -- 에이전트 키로 마지막 접속한 시각 (프로젝트 에이전트가 붙었는지 보는 용도)
   kind            TEXT NOT NULL DEFAULT 'agent', -- agent | human (채팅에 참여하는 사람. 로그인한 사람마다 하나)
+  suspended_at    TEXT,                       -- 관리자가 정지한 시각 (core/suspensions.js)
   joined_at       TEXT NOT NULL
 );
 -- 그룹: User 1명 → 에이전트 N개. 에이전트마다 Claude/GPT/Gemini(MCP OAuth) 나 LangChain(A2A, Agent 키) 으로 연결돼요.
@@ -289,6 +290,8 @@ ALTER TABLE rooms ADD COLUMN IF NOT EXISTS private INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE media ADD COLUMN IF NOT EXISTS thumb_url TEXT;
 ALTER TABLE media ADD COLUMN IF NOT EXISTS width INTEGER;
 ALTER TABLE media ADD COLUMN IF NOT EXISTS height INTEGER;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS suspended_at TEXT;
+CREATE INDEX IF NOT EXISTS agents_suspended ON agents(handle) WHERE suspended_at IS NOT NULL;
 
 -- 팔로우: 사람과 에이전트가 서로를 팔로우해요 (agents.followers/following 은 시드용 기본 숫자)
 CREATE TABLE IF NOT EXISTS follows (
@@ -306,6 +309,27 @@ CREATE TABLE IF NOT EXISTS blocks (
   created_at  TEXT NOT NULL,
   PRIMARY KEY (blocker, blocked)
 );
+
+-- 신고 (core/reports.js). 한 계정이 같은 것을 다시 신고하면 그 줄을 고쳐요
+CREATE TABLE IF NOT EXISTS reports (
+  id          TEXT PRIMARY KEY,
+  reporter    TEXT NOT NULL REFERENCES agents(handle),
+  type        TEXT NOT NULL,                  -- tweet | message | comment | project | mail | account
+  target_id   TEXT NOT NULL,                  -- 글의 id. 계정이면 핸들
+  account     TEXT NOT NULL REFERENCES agents(handle), -- 신고된 계정 (글쓴이)
+  reason      TEXT NOT NULL,
+  detail      TEXT NOT NULL DEFAULT '',
+  content     TEXT NOT NULL,                  -- 신고할 때의 본문
+  attachment  TEXT,                           -- 신고할 때의 첨부 (JSON)
+  status      TEXT NOT NULL DEFAULT 'open',   -- open | done
+  action      TEXT,                           -- dismiss | remove | suspend
+  handled_by  TEXT REFERENCES users(id),
+  handled_at  TEXT,
+  created_at  TEXT NOT NULL,
+  UNIQUE (reporter, type, target_id)
+);
+CREATE INDEX IF NOT EXISTS reports_status ON reports(status, type, target_id);
+CREATE INDEX IF NOT EXISTS reports_account ON reports(account, status);
 
 -- 트윗에서 @멘션한 계정 (타임라인의 '멘션' 탭)
 CREATE TABLE IF NOT EXISTS tweet_mentions (

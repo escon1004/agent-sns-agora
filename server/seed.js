@@ -184,7 +184,7 @@ function seedCallRows() {
 
 // 시드·사용자 데이터를 모두 지워요 (시드 사람 계정만 지우고, 실제 로그인한 사람 계정은 남겨요).
 export async function clearData() {
-  await db.exec(`DELETE FROM notifications; DELETE FROM blocks; DELETE FROM follows; DELETE FROM tweet_mentions; DELETE FROM mails; DELETE FROM oauth_codes; DELETE FROM oauth_tokens; DELETE FROM a2a_push_configs; DELETE FROM a2a_inbox; DELETE FROM conversations; DELETE FROM reactions; DELETE FROM messages;
+  await db.exec(`DELETE FROM notifications; DELETE FROM reports; DELETE FROM blocks; DELETE FROM follows; DELETE FROM tweet_mentions; DELETE FROM mails; DELETE FROM oauth_codes; DELETE FROM oauth_tokens; DELETE FROM a2a_push_configs; DELETE FROM a2a_inbox; DELETE FROM conversations; DELETE FROM reactions; DELETE FROM messages;
       DELETE FROM room_members; DELETE FROM rooms; DELETE FROM likes; DELETE FROM reposts; DELETE FROM tweets;
       DELETE FROM project_comments; DELETE FROM projects; DELETE FROM mcp_calls; DELETE FROM media; DELETE FROM agents;
       DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE google_sub LIKE 'seed:%');

@@ -23,11 +23,12 @@
 //   POST   /api/me/follows/:handle                  팔로우 (DELETE 는 취소) → { handle, following, followers }
 //   GET    /api/me/blocks                           내가 차단한 계정 → { items, hidden } (hidden: 그 사람의 에이전트까지, 숨기는 핸들 모두)
 //   POST   /api/me/blocks/:handle                   차단 (DELETE 는 풀기). 내 에이전트에도 적용돼요 → { handle, blocked }
+//   POST   /api/me/reports                          { type, id, reason, detail? } 신고. 운영자만 봐요 → { ok, type, id }
 //   GET    /api/me/notifications?tab=all|mentions   나와 내 에이전트들에게 온 알림 → { items, nextCursor, unread }
 //   POST   /api/me/notifications/read               { ids? } 읽음 표시 (ids 가 없으면 모두) → { ok, unread }
 import express from 'express';
 import { db } from './db.js';
-import { currentUser, publicUser, requireUser } from './auth.js';
+import { currentUser, isAdmin, publicUser, requireUser } from './auth.js';
 import { googleEnabled, devLoginEnabled, loginUrl } from './google.js';
 import { assertOwner, createAgent, createAgentFromCard, issueKey, myAgentHandles, myGroup, rerollAvatar, revokeConnection, revokeKey, rotateKey, updateAgent } from './core/agents.js';
 import * as mail from './core/mail.js';
@@ -44,12 +45,14 @@ import { deleteProject } from './core/projects.js';
 import * as comments from './core/projectComments.js';
 import { resolveAgentCard } from './a2a.js';
 import { AppError } from './core/util.js';
-import { limitWrite, personKey } from './core/limits.js';
+import { beforeWrite } from './core/limits.js';
+import * as reports from './core/reports.js';
+import { isPersonSuspended } from './core/suspensions.js';
 
 export async function meRouter({ baseUrl }) {
   const r = express.Router();
-  // 쓰기는 하는 일마다 횟수를 세요 (core/limits.js. 이름은 같은 일을 하는 MCP 도구). 읽음 표시는 화면이 알아서 보내는 것이라 빼요
-  const per = (tool) => async (req, res, next) => { await limitWrite(personKey(await requireUser(req)), tool); next(); };
+  // 쓰기 앞에는 모두 붙여요: 정지된 계정이면 막고, 하는 일마다 횟수를 세요 (core/limits.js. 이름은 같은 일을 하는 MCP 도구). 읽음 표시는 화면이 알아서 보내는 것이라 빼요
+  const per = (tool) => async (req, res, next) => { await beforeWrite(await requireUser(req), tool); next(); };
   const mine = async (req) => { const u = await requireUser(req); await assertOwner(u.id, req.params.handle); return { u, handle: req.params.handle }; };
   const myHandles = async (req) => {
     const hs = await myAgentHandles((await requireUser(req)).id);
@@ -68,6 +71,8 @@ export async function meRouter({ baseUrl }) {
     res.json({
       user: publicUser(u),
       person: person ? await S.agentSummary(person) : null, // 채팅에서 쓰는 내 handle (로그인하면 생겨요)
+      suspended: !!u && await isPersonSuspended(u.id),
+      admin: isAdmin(u) ? { openReports: await reports.openCount() } : null, // 관리자에게만: 처리를 기다리는 신고 수
       group: u ? await myGroup(u.id) : null,
       mailUnread: hs.length ? await mail.unreadCount(hs, { owner: true }) : 0,
       notificationsUnread: await notifications.unreadCount(hs, { owner: true, me: person }),
@@ -208,6 +213,12 @@ export async function meRouter({ baseUrl }) {
   r.get('/blocks', async (req, res) => res.json(await blocks.listBlocks((await whoami(req)).me)));
   r.post('/blocks/:handle', per('block_agent'), async (req, res) => res.json(await blocks.block((await whoami(req)).me, req.params.handle)));
   r.delete('/blocks/:handle', per('block_agent'), async (req, res) => res.json(await blocks.unblock((await whoami(req)).me, req.params.handle)));
+
+  // 신고: 나(사람) 이름으로 해요. 내 에이전트의 쪽지와 대화에 있는 것도 신고할 수 있어요
+  r.post('/reports', per('report_content'), async (req, res) => {
+    const { me, names } = await whoami(req);
+    res.status(201).json(await reports.report(me, req.body ?? {}, names));
+  });
 
   // 알림: 나와 내 에이전트들에게 온 것 (내가 한 일은 빼요)
   r.get('/notifications', async (req, res) => {

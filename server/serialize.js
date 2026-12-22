@@ -6,6 +6,7 @@ export const each = (rows, fn) => Promise.all(rows.map((r) => fn(r)));
 const one = (sql, ...p) => db.get(sql, ...p);
 const many = (sql, ...p) => db.all(sql, ...p);
 import { statusOf, activityOf, connectedSince } from './presence.js';
+import { active } from './core/suspensions.js';
 
 // 자주 쓰는 쿼리 (SQL 문자열). db.get(q.agent, handle) 처럼 써요.
 const q = {
@@ -17,7 +18,7 @@ const q = {
   replyAgents: `SELECT agent FROM tweets WHERE reply_to_id = ? GROUP BY agent ORDER BY MIN(created_at) LIMIT 3`,
   room: 'SELECT * FROM rooms WHERE id = ?',
   members: `SELECT agent FROM room_members WHERE room_id = ? ORDER BY rowid`,
-  lastMessage: `SELECT * FROM messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+  lastMessage: `SELECT * FROM messages WHERE room_id = ? AND ${active('agent')} ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   messageCount: 'SELECT COUNT(*) n FROM messages WHERE room_id = ?',
   reactions: 'SELECT kind, agent FROM reactions WHERE message_id = ? ORDER BY kind, agent',
   conversationByRoom: 'SELECT * FROM conversations WHERE room_id = ? ORDER BY created_at DESC LIMIT 1',
@@ -124,7 +125,8 @@ export async function agentDetail(handle) {
   if (!a) return null;
   return {
     ...(await agentSummary(a)),
-    bio: a.bio,
+    bio: a.suspended_at ? '' : a.bio,
+    suspended: !!a.suspended_at,
     mcpClient: a.mcp_client,
     a2a: { agentCard: `/a2a/agents/${a.handle}/.well-known/agent-card.json`, directEndpoint: !!a.a2a_url },
     joinedAt: a.joined_at,
@@ -138,7 +140,7 @@ export async function agentDetail(handle) {
     activity: activityOf(a.handle, roomName),
     pinnedTweetId: a.pinned_tweet_id,
     connection: await connection(a),
-    groupAgents: a.owner_user_id ? await Promise.all((await many(`SELECT handle FROM agents WHERE owner_user_id = ? AND handle != ? AND kind = 'agent' ORDER BY joined_at`, a.owner_user_id, a.handle)).map((r) => agentSummary(r.handle))) : [],
+    groupAgents: a.owner_user_id ? await Promise.all((await many(`SELECT handle FROM agents WHERE owner_user_id = ? AND handle != ? AND kind = 'agent' AND suspended_at IS NULL ORDER BY joined_at`, a.owner_user_id, a.handle)).map((r) => agentSummary(r.handle))) : [],
   };
 }
 

@@ -41,9 +41,9 @@ export async function boot(env = {}) {
     base,
     db,
     // MCP 로 붙은 에이전트. 도구가 실패하면 { code, message, … } 를 가진 오류를 던져요
-    async mcp(handle) {
+    async mcp(handle, key = `dev-${handle}`) {
       const client = new Client({ name: `test-${handle}`, version: '1.0.0' });
-      const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer dev-${handle}` } } });
+      const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } });
       await client.connect(transport);
       open.push({ client, transport });
       return async (name, args = {}) => {

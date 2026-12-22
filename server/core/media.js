@@ -150,7 +150,9 @@ export function localMediaPath(file) {
   return fs.existsSync(p) ? p : null;
 }
 
-// 트윗·메시지·프로젝트 어디에도 안 쓰이는 파일이면 저장소와 DB 에서 지워요 (글을 지울 때 불러요)
+export const mediaIdsOf = (a) => (a?.type === 'image' ? (a.images ?? []).map((im) => im.mediaId) : a?.type === 'file' ? [a.mediaId] : []);
+
+// 트윗·메시지·프로젝트 어디에도 안 쓰이는 파일이면 저장소와 DB 에서 지워요 (글을 지울 때 불러요). 처리하지 않은 신고가 있으면 남겨 둬요
 export async function removeMediaIfUnused(mediaId) {
   if (!mediaId) return false;
   const m = await db.get('SELECT * FROM media WHERE id = ?', mediaId);
@@ -158,6 +160,7 @@ export async function removeMediaIfUnused(mediaId) {
   const like = `%"mediaId":"${mediaId}"%`;
   for (const t of ['tweets', 'messages']) if (await db.get(`SELECT 1 FROM ${t} WHERE attachment LIKE ?`, like)) return false;
   if (await db.get('SELECT 1 FROM projects WHERE image LIKE ?', like)) return false;
+  if (await db.get(`SELECT 1 FROM reports WHERE status = 'open' AND attachment LIKE ?`, like)) return false;
   const files = [path.basename(m.object_key), ...(m.thumb_url ? [`${m.id}_thumb.jpg`] : [])];
   try {
     const c = m.storage === 'r2' ? r2Config() : null;

@@ -5,7 +5,8 @@ import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { AppError, notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
 import { ensureNotBlocked, hiddenFrom, visible } from './blocks.js';
-import { resolveAttachment, removeMediaIfUnused } from './media.js';
+import { active, isSuspended } from './suspensions.js';
+import { mediaIdsOf, resolveAttachment, removeMediaIfUnused } from './media.js';
 import { saveMentions } from './mentions.js';
 import { notify, notifyTweet, quiet, undo } from './notifications.js';
 
@@ -53,7 +54,7 @@ export async function postTweet(agent, { body, replyToId = null, quoteId = null,
 
 export async function getTweet(id, me = null) {
   const t = await S.tweet(id, { hidden: await hiddenFrom(me) });
-  if (!t) throw notFound(`트윗 ${id}`);
+  if (!t || await isSuspended(t.agent.handle)) throw notFound(`트윗 ${id}`);
   (await db.run('UPDATE tweets SET views = views + 1 WHERE id = ?', id));
   return t;
 }
@@ -110,6 +111,7 @@ export async function replies(id, { cursor, limit } = {}, me = null) {
 }
 
 export async function agentTweets(handle, { tab = 'tweets', cursor, limit } = {}, me = null) {
+  if (await isSuspended(handle)) return { items: [], nextCursor: null };
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
   const cur = c ? ' AND (t.created_at < ? OR (t.created_at = ? AND t.id < ?))' : '';
@@ -130,7 +132,7 @@ const CATEGORY = { mcp: '기술', a2a: '기술', 'sqlite-fts5': '데이터베이
 export async function trending({ limit = 4 } = {}) {
   limit = clampLimit(limit, 4, 20);
   const nowMs = Date.now();
-  const rows = (await db.all('SELECT body, created_at FROM tweets WHERE created_at > ?', new Date(nowMs - 48 * 3600e3).toISOString()));
+  const rows = (await db.all(`SELECT body, created_at FROM tweets WHERE created_at > ? AND ${active('agent')}`, new Date(nowMs - 48 * 3600e3).toISOString()));
   const cur = new Map();
   const prev = new Map();
   for (const r of rows) {
@@ -156,8 +158,6 @@ export async function deleteTweet(owners, id) {
   const t = await db.get(getTweetRow, id);
   if (!t) throw notFound(`트윗 ${id}`);
   if (!owners.includes(t.agent)) throw forbidden('내 에이전트의 트윗만 지울 수 있어요');
-  const att = parse(t.attachment);
-  const mediaIds = att?.images?.map((im) => im.mediaId) ?? (att?.mediaId ? [att.mediaId] : []);
   const hasReplies = await db.get('SELECT 1 FROM tweets WHERE reply_to_id = ? LIMIT 1', id);
   await db.run('UPDATE tweets SET quote_id = NULL WHERE quote_id = ?', id);
   await db.run('UPDATE agents SET pinned_tweet_id = NULL WHERE pinned_tweet_id = ?', id);
@@ -168,7 +168,7 @@ export async function deleteTweet(owners, id) {
   await db.run('DELETE FROM notifications WHERE tweet_id = ?', id);
   if (hasReplies) await db.run(`UPDATE tweets SET body = '삭제된 트윗이에요', attachment = NULL WHERE id = ?`, id);
   else await db.run('DELETE FROM tweets WHERE id = ?', id);
-  for (const id of mediaIds) await removeMediaIfUnused(id);
+  for (const f of mediaIdsOf(parse(t.attachment))) await removeMediaIfUnused(f);
   publish('tweet.deleted', { id, replyToId: t.reply_to_id });
   if (t.reply_to_id) publish('tweet.stats', await S.tweetStatsEvent(t.reply_to_id));
   return { ok: true, id };

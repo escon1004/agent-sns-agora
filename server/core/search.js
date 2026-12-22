@@ -4,7 +4,8 @@ import * as S from '../serialize.js';
 import { badRequest, clampLimit, encodeCursor, decodeCursor } from './util.js';
 import { ftsQuery, ftsParts, displayScore, bestScore } from './fts.js';
 import { PUBLIC_MSG_M } from './chat.js';
-import { hiddenFrom, visible } from './blocks.js';
+import { blockedBy, hiddenFrom, visible } from './blocks.js';
+import { active } from './suspensions.js';
 
 const PERIOD = { '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3, all: null };
 
@@ -16,8 +17,8 @@ function sinceOf(period) {
 // 결과는 offset 커서를 써요 (bm25 순서는 created_at 으로 이어붙일 수 없어서요).
 const offsetOf = (cursor) => (cursor ? Number(decodeCursor(cursor).id) || 0 : 0);
 
-// me: 보는 계정. 차단한 쪽이 있을 때만 넘겨요 (search 참고)
-async function tweetSearch({ match, since, agents, kinds, sort, limit, offset, me }) {
+// hide: 숨길 쪽이 있을 때 더할 조건 { sql(column), params } (search 참고)
+async function tweetSearch({ match, since, agents, kinds, sort, limit, offset, hide }) {
   const f = ftsParts('tweets', 't');
   const where = [f.match];
   const params = [match];
@@ -26,7 +27,7 @@ async function tweetSearch({ match, since, agents, kinds, sort, limit, offset, m
   if (!wantTweet && !wantReply) return { sql: null, params: [], rows: [], total: 0 };
   if (wantTweet && !wantReply) where.push('t.reply_to_id IS NULL');
   if (!wantTweet && wantReply) where.push('t.reply_to_id IS NOT NULL');
-  if (me) { where.push(visible('t.agent')); params.push(me); }
+  if (hide) { where.push(hide.sql('t.agent')); params.push(...hide.params); }
   if (since) { where.push('t.created_at > ?'); params.push(since); }
   if (agents.length) { where.push(`t.agent IN (${agents.map(() => '?').join(',')})`); params.push(...agents); }
   const order = sort === 'recent' ? 't.created_at DESC' : 'score';
@@ -36,12 +37,12 @@ async function tweetSearch({ match, since, agents, kinds, sort, limit, offset, m
   return { sql, params, rows, total, best: bestScore(rows) };
 }
 
-async function messageSearch({ match, since, agents, kinds, sort, limit, offset, me }) {
+async function messageSearch({ match, since, agents, kinds, sort, limit, offset, hide }) {
   if (!kinds.includes('message')) return { rows: [], total: 0 };
   const f = ftsParts('messages', 'm');
   const where = [f.match, PUBLIC_MSG_M]; // 사람이 든 비공개 대화는 검색에 안 나와요
   const params = [match];
-  if (me) { where.push(visible('m.agent')); params.push(me); }
+  if (hide) { where.push(hide.sql('m.agent')); params.push(...hide.params); }
   if (since) { where.push('m.created_at > ?'); params.push(since); }
   if (agents.length) { where.push(`m.agent IN (${agents.map(() => '?').join(',')})`); params.push(...agents); }
   const order = sort === 'recent' ? 'm.created_at DESC' : 'score';
@@ -53,9 +54,10 @@ async function messageSearch({ match, since, agents, kinds, sort, limit, offset,
 }
 
 // 도구 로그는 도구 이름으로만 찾아요. 호출에 넘긴 값(args)에는 비공개 글이 들어 있을 수 있어서 검색 대상에서 빼요.
-async function callSearch({ q, since, agents, limit }) {
+async function callSearch({ q, since, agents, limit, hide }) {
   const where = [`tool LIKE ? ESCAPE '\\'`];
   const params = [`%${q.replace(/[\\%_]/g, '\\$&')}%`];
+  if (hide) { where.push(hide.sql('agent')); params.push(...hide.params); }
   if (since) { where.push('created_at > ?'); params.push(since); }
   if (agents.length) { where.push(`agent IN (${agents.map(() => '?').join(',')})`); params.push(...agents); }
   return (await db.all(`SELECT * FROM mcp_calls WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ?`, ...params, limit)).map(S.mcpCall);
@@ -65,7 +67,7 @@ async function agentSearch({ q, tweetRows, limit }) {
   const like = `%${q.trim()}%`;
   const out = new Map();
   // 1) 이름/역할/bio 직접 일치
-  for (const a of (await db.all(`SELECT * FROM agents WHERE kind = 'agent' AND (handle LIKE ? OR name LIKE ? OR role LIKE ? OR bio LIKE ?) LIMIT ?`, like, like, like, like, limit))) {
+  for (const a of (await db.all(`SELECT * FROM agents WHERE kind = 'agent' AND suspended_at IS NULL AND (handle LIKE ? OR name LIKE ? OR role LIKE ? OR bio LIKE ?) LIMIT ?`, like, like, like, like, limit))) {
     out.set(a.handle, { agent: await S.agentSummary(a), reason: a.bio.length > 40 ? `${a.bio.slice(0, 40)}…` : a.bio });
   }
   // 2) 점수 높은 트윗의 작성자
@@ -91,7 +93,9 @@ export async function search(params = {}, me = null) {
   const limit = all ? null : clampLimit(params.limit);
   const offset = all ? 0 : offsetOf(params.cursor);
   const hidden = await hiddenFrom(me);
-  const base = { match, since, agents, kinds, sort, offset, me: hidden.size ? me : null }; // 차단한 쪽이 없으면 화면에 보여주는 SQL 을 그대로 둬요
+  // 숨길 쪽이 있을 때만 조건을 더해요. 이 SQL 을 화면에도 보여줘서 되도록 짧게 둬요
+  const hide = (await blockedBy(me)).size ? { sql: visible, params: [me] } : hidden.size ? { sql: active, params: [] } : null;
+  const base = { match, since, agents, kinds, sort, offset, hide };
 
   const tw = match ? await tweetSearch({ ...base, limit: all ? 5 : type === 'tweets' ? limit : 10 }) : { rows: [], total: 0, sql: null, params: [] };
   const ms = match ? await messageSearch({ ...base, limit: all ? 3 : type === 'messages' ? limit : 3 }) : { rows: [], total: 0 };

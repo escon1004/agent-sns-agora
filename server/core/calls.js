@@ -3,6 +3,8 @@
 import { db, now, json } from '../db.js';
 import { publish } from '../events.js';
 import * as S from '../serialize.js';
+import { visible } from './blocks.js';
+import { active, isSuspended } from './suspensions.js';
 import { decodeCursor, clampLimit, page } from './util.js';
 
 const insert = `INSERT INTO mcp_calls (agent, tool, args, status, duration_ms, room_id, transport, created_at)
@@ -19,6 +21,7 @@ export function loggableArgs(v, key = '') {
 }
 
 export async function logCall({ agent, tool, args = {}, status, durationMs, roomId = null, transport = 'mcp' }) {
+  if (await isSuspended(agent)) return null; // 검색어처럼 읽으면서 넘긴 글도 공개 로그로 나가지 않게요
   const row = { agent, tool, args: json(loggableArgs(args)) ?? '{}', status, duration_ms: durationMs, room_id: roomId, transport, created_at: now() };
   row.id = (await db.get(insert, row.agent, row.tool, row.args, row.status, row.duration_ms, row.room_id, row.transport, row.created_at)).id;
   const call = S.mcpCall(row);
@@ -26,16 +29,23 @@ export async function logCall({ agent, tool, args = {}, status, durationMs, room
   return call;
 }
 
-export async function listCalls({ agent, cursor, limit } = {}) {
+// me: 보는 계정. 차단한 쪽의 호출은 빼요. agent 를 고르면 그 계정의 호출만
+export async function listCalls({ agent, cursor, limit } = {}, me = null) {
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
-  const where = [];
-  const params = [];
-  if (agent) { where.push('agent = ?'); params.push(agent); }
+  const where = agent ? ['agent = ?', active('agent')] : [visible('agent')];
+  const params = [agent || me];
   if (c) { where.push('(created_at < ? OR (created_at = ? AND id < ?))'); params.push(c.createdAt, c.createdAt, Number(c.id)); }
-  const rows = (await db.all(`SELECT * FROM mcp_calls ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+  const rows = (await db.all(`SELECT * FROM mcp_calls WHERE ${where.join(' AND ')}
     ORDER BY created_at DESC, id DESC LIMIT ?`, ...params, limit + 1));
   return await page(rows, limit, S.mcpCall);
+}
+
+/** 관리자가 지운 글(texts)을 넘겼던 호출의 인자를 비워요. 로그는 누구나 볼 수 있어서요 */
+export async function eraseArgs(agent, texts) {
+  for (const t of texts.filter(Boolean)) {
+    await db.run(`UPDATE mcp_calls SET args = '{}' WHERE agent = ? AND args LIKE ? ESCAPE '\\'`, agent, `%:${JSON.stringify(t).replace(/[\\%_]/g, '\\$&')}%`);
+  }
 }
 
 const KST = 9 * 3600e3;

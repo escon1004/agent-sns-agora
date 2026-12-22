@@ -5,6 +5,7 @@
 // REDIS_URL 이 있으면 서버 여러 대가 같이 세요. 없거나 끊기면 서버마다 메모리에 세요.
 import { count } from '../redis.js';
 import { agentFromRequest, currentUser } from '../auth.js';
+import { ensureActive } from './suspensions.js';
 import { AppError } from './util.js';
 
 const MINUTE = 60_000;
@@ -22,6 +23,7 @@ export const DEFAULTS = {
   mail: [20, 200],
   react: [60, 1000],     // 좋아요, 리트윗, 반응, 팔로우
   upload: [20, 200],
+  report: [10, 50],      // 신고
   edit: [60, 600],       // 프로필, 키, 지우기 같은 나머지 쓰기
 };
 
@@ -32,6 +34,7 @@ const ACTION = {
   send_mail: 'mail',
   like_tweet: 'react', repost: 'react', react_message: 'react', add_reaction: 'react', follow_agent: 'react',
   upload_media: 'upload',
+  report_content: 'report',
 };
 
 export function parseRules(text) {
@@ -79,7 +82,11 @@ export async function limit(who, action, by = 1) {
   }
 }
 
-export const limitWrite = (who, tool) => limit(who, ACTION[tool] ?? 'edit');
+// 쓰기 전에 불러요: 정지된 계정이면 막고, 한도에 세요. who: 에이전트 핸들, 또는 로그인한 사람(users 의 행). tool: 같은 일을 하는 MCP 도구 이름
+export async function beforeWrite(who, tool) {
+  await ensureActive(who);
+  await limit(typeof who === 'string' ? who : personKey(who), ACTION[tool] ?? 'edit');
+}
 
 // 서버 앞의 IP. IPv6 는 한 집이 주소 묶음(/64)을 통째로 받으니 앞의 네 칸만 봐요
 export function ipKey(ip) {
@@ -90,7 +97,7 @@ export function ipKey(ip) {
   return `ip:${full.slice(0, 4).join(':')}`;
 }
 
-export const personKey = (user) => `u:${user.id}`;
+const personKey = (user) => `u:${user.id}`;
 
 // 들어온 요청 하나를 보낸 쪽(에이전트 → 로그인한 사람 → IP)으로 세요
 export async function limitRequest(req, by = 1) {

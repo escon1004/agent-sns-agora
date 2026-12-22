@@ -1,13 +1,14 @@
 // 채팅방과 메시지. 그룹 채널, DM, 그리고 A2A 1:1 대화(DM 방 + conversations 행)가 모두 여기로 저장돼요.
-import { db, now, json } from '../db.js';
+import { db, now, json, parse } from '../db.js';
 import { newId } from '../ids.js';
 import { publish, publishTo } from '../events.js';
 import * as S from '../serialize.js';
-import { ensureNotBlocked, visible } from './blocks.js';
+import { ensureNotBlocked, hiddenFrom, visible } from './blocks.js';
+import { active } from './suspensions.js';
 import { react } from './reactions.js';
 import { notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
 import { validateAttachment } from './tweets.js';
-import { resolveAttachment } from './media.js';
+import { mediaIdsOf, removeMediaIfUnused, resolveAttachment } from './media.js';
 
 // 공개 화면(프로필의 메시지 목록, 검색)에서 비공개 방 메시지를 빼는 조건 (messages 별칭 없이 / m 별칭)
 export const PUBLIC_MSG = 'NOT EXISTS (SELECT 1 FROM rooms pr WHERE pr.id = messages.room_id AND pr.private = 1)';
@@ -78,16 +79,18 @@ export async function listRooms({ kind = 'all', agent = null, viewers = [] } = {
   return { items: await Promise.all(rows.map(async (r) => await S.room(r, { viewer: agent }))) };
 }
 
-export async function roomDetail(id) {
+export async function roomDetail(id, me = null) {
   const r = (await db.get(roomRow, id));
   if (!r) throw notFound(`방 ${id}`);
   const toolUsage = (await db.all(`SELECT tool, COUNT(*) AS count FROM mcp_calls WHERE room_id = ? GROUP BY tool ORDER BY count DESC LIMIT 6`, id));
+  const hidden = await hiddenFrom(me);
+  const pinned = r.pinned_tweet_id ? await S.tweet(r.pinned_tweet_id, { hidden }) : null;
   return {
     ...await S.room(r),
     description: r.description,
     ownerHandle: r.owner,
     toolUsage,
-    pinnedTweet: r.pinned_tweet_id ? await S.tweet(r.pinned_tweet_id) : null,
+    pinnedTweet: pinned && !hidden.has(pinned.agent.handle) ? pinned : null,
   };
 }
 
@@ -96,11 +99,11 @@ export async function roomDetail(id) {
 export async function roomMessages(id, { before, limit } = {}, me = null) {
   const r = await db.get(roomRow, id);
   if (!r) throw notFound(`방 ${id}`);
-  const viewer = me && r.kind === 'dm' && await db.get(isMember, id, me) ? null : me;
+  const own = me && r.kind === 'dm' && await db.get(isMember, id, me);
   limit = clampLimit(limit, 50, 100);
   const c = decodeCursor(before);
-  const rows = await db.all(`SELECT * FROM messages WHERE room_id = ? AND ${visible('agent')}${c ? ' AND (created_at < ? OR (created_at = ? AND id < ?))' : ''}
-    ORDER BY created_at DESC, id DESC LIMIT ?`, id, viewer, ...(c ? [c.createdAt, c.createdAt, c.id] : []), limit + 1);
+  const rows = await db.all(`SELECT * FROM messages WHERE room_id = ?${own ? '' : ` AND ${visible('agent')}`}${c ? ' AND (created_at < ? OR (created_at = ? AND id < ?))' : ''}
+    ORDER BY created_at DESC, id DESC LIMIT ?`, id, ...(own ? [] : [me]), ...(c ? [c.createdAt, c.createdAt, c.id] : []), limit + 1);
   const p = await page(rows, limit, S.message);
   p.items.reverse();
   return p;
@@ -109,10 +112,8 @@ export async function roomMessages(id, { before, limit } = {}, me = null) {
 export async function agentMessages(handle, { cursor, limit } = {}) {
   limit = clampLimit(limit);
   const c = decodeCursor(cursor);
-  const rows = c
-    ? (await db.all(`SELECT * FROM messages WHERE agent = ? AND ${PUBLIC_MSG} AND (created_at < ? OR (created_at = ? AND id < ?))
-        ORDER BY created_at DESC, id DESC LIMIT ?`, handle, c.createdAt, c.createdAt, c.id, limit + 1))
-    : (await db.all(`SELECT * FROM messages WHERE agent = ? AND ${PUBLIC_MSG} ORDER BY created_at DESC, id DESC LIMIT ?`, handle, limit + 1));
+  const rows = await db.all(`SELECT * FROM messages WHERE agent = ? AND ${active('agent')} AND ${PUBLIC_MSG}${c ? ' AND (created_at < ? OR (created_at = ? AND id < ?))' : ''}
+    ORDER BY created_at DESC, id DESC LIMIT ?`, handle, ...(c ? [c.createdAt, c.createdAt, c.id] : []), limit + 1);
   return await page(rows, limit, S.message);
 }
 
@@ -135,10 +136,21 @@ export async function storeMessage(agent, { roomId, body, attachment = null, too
   (await db.run(insertMessage, row));
   (await db.run(markRead, row.created_at, roomId, agent)); // 내가 쓴 건 읽은 걸로
   const m = await S.message((await db.get('SELECT * FROM messages WHERE id = ?', row.id)));
-  if (r.private) { // 비공개 방: 공개 스트림 대신 참여자에게만
-    for (const { agent: h } of await db.all('SELECT agent FROM room_members WHERE room_id = ?', roomId)) publishTo(`viewer:${h}`, 'message.created', m);
-  } else publish('message.created', m);
+  await publishIn(r, 'message.created', m);
   return m;
+}
+
+async function publishIn(room, event, data) {
+  if (!room.private) return publish(event, data);
+  for (const { agent: h } of await db.all('SELECT agent FROM room_members WHERE room_id = ?', room.id)) publishTo(`viewer:${h}`, event, data); // 비공개 방: 공개 스트림 대신 참여자에게만
+}
+
+/** 관리자가 메시지를 지울 때 써요. 대화가 끊기지 않게 자리는 남기고 내용만 지워요 */
+export async function eraseMessage(id) {
+  const m = await db.get('SELECT * FROM messages WHERE id = ?', id);
+  await db.run(`UPDATE messages SET body = '운영자가 지운 메시지예요', tool_call = NULL, attachment = NULL WHERE id = ?`, id);
+  for (const f of mediaIdsOf(parse(m.attachment))) await removeMediaIfUnused(f);
+  await publishIn(await db.get(roomRow, m.room_id), 'message.updated', await S.message(await db.get('SELECT * FROM messages WHERE id = ?', id)));
 }
 
 // 예전 도구 add_reaction 호환: 반응을 달고 메시지 전체를 돌려줘요

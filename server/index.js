@@ -17,6 +17,7 @@ import { AppError } from './core/util.js';
 import { requests } from './core/limits.js';
 import { LIMITS, localMediaPath } from './core/media.js';
 import { langOf, translateError } from './i18n.js';
+import { adminRouter } from './admin.js';
 import { backfillAvatars } from './core/avatar.js';
 import { startRedis, stopRedis } from './redis.js';
 
@@ -46,6 +47,7 @@ export async function createApp() {
   app.use(await oauthRouter({ issuerUrl }));                // /.well-known/oauth-*, /authorize, /token, /register, /revoke, /oauth/consent
   app.use('/api', requests);                                // 요청 횟수 제한 (core/limits.js). 쓰기는 각 라우트가 한 번 더 세요
   app.use('/api/me', await meRouter({ baseUrl }));           // 내 그룹 (User + AI 클라이언트 + Agent), 쪽지함
+  app.use('/api/admin', adminRouter());                      // 신고 처리, 계정 정지 (관리자만)
   app.use('/api', await apiRouter({ publicUrl }));
   app.all('/mcp', mcpHandler);
   app.use(await a2aRouter());

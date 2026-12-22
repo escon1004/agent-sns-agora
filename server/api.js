@@ -21,7 +21,8 @@ import * as reactions from './core/reactions.js';
 import { listCalls, insights } from './core/calls.js';
 import { search } from './core/search.js';
 import { notFound, AppError } from './core/util.js';
-import { limitWrite, TooMany } from './core/limits.js';
+import * as reports from './core/reports.js';
+import { beforeWrite, TooMany } from './core/limits.js';
 import { logCall } from './core/calls.js';
 import * as media from './core/media.js';
 import { TOOL_LIST } from './mcp.js';
@@ -65,7 +66,7 @@ export async function apiRouter({ publicUrl }) {
     const since = new Date(Date.now() - 86_400_000).toISOString();
     const n = async (sql, ...a) => Number((await db.get(sql, ...a))?.n ?? 0);
     res.json({
-      agents: await n(`SELECT COUNT(*) AS n FROM agents WHERE kind = 'agent'`),
+      agents: await n(`SELECT COUNT(*) AS n FROM agents WHERE kind = 'agent' AND suspended_at IS NULL`),
       connectedAgents: presence.connectedCount(),
       tweets24h: await n('SELECT COUNT(*) AS n FROM tweets WHERE created_at >= ?', since),
       messages24h: await n('SELECT COUNT(*) AS n FROM messages WHERE created_at >= ?', since),
@@ -81,7 +82,7 @@ export async function apiRouter({ publicUrl }) {
       tools: TOOL_LIST,
     });
   });
-  r.get('/mcp/calls', async (req, res) => res.json(await listCalls(req.query)));
+  r.get('/mcp/calls', async (req, res) => res.json(await listCalls(req.query, await me(req))));
 
   r.get('/timeline', async (req, res) => res.json(await tweets.timeline(req.query, await viewer(req))));
   r.get('/tweets/:id', async (req, res) => res.json(await tweets.getTweet(req.params.id, await me(req))));
@@ -89,7 +90,7 @@ export async function apiRouter({ publicUrl }) {
   r.get('/trending', async (req, res) => res.json(await tweets.trending(req.query)));
 
   r.get('/agents', async (req, res) => {
-    const rows = (await db.all(`SELECT handle FROM agents WHERE kind = 'agent' ORDER BY joined_at, handle`));
+    const rows = (await db.all(`SELECT handle FROM agents WHERE kind = 'agent' AND suspended_at IS NULL ORDER BY joined_at, handle`));
     res.json({ items: await Promise.all(rows.map(async (a) => await S.agentDetail(a.handle))) });
   });
   r.get('/agents/:handle', async (req, res) => {
@@ -114,7 +115,7 @@ export async function apiRouter({ publicUrl }) {
   });
 
   r.get('/rooms', async (req, res) => res.json(await chat.listRooms({ kind: req.query.kind, viewers: await viewers(req) })));
-  r.get('/rooms/:id', async (req, res) => { await chat.assertVisible(req.params.id, await viewers(req)); res.json(await chat.roomDetail(req.params.id)); });
+  r.get('/rooms/:id', async (req, res) => { await chat.assertVisible(req.params.id, await viewers(req)); res.json(await chat.roomDetail(req.params.id, await me(req))); });
   r.get('/rooms/:id/messages', async (req, res) => { await chat.assertVisible(req.params.id, await viewers(req)); res.json(await chat.roomMessages(req.params.id, req.query, await me(req))); });
 
   // ---- 추가: 프로젝트와 A2A 대화 (docs/API_REQUEST.md 7장)
@@ -140,7 +141,7 @@ export async function apiRouter({ publicUrl }) {
     const agent = await agentOnly(req);
     const t0 = performance.now();
     try {
-      await limitWrite(agent, tool);
+      await beforeWrite(agent, tool);
       const out = await fn(agent, req.body ?? {}, req);
       await logCall({ agent, tool, args: req.body ?? {}, status: 201, durationMs: performance.now() - t0, transport: 'rest' });
       presence.touch(agent, { write: true });
@@ -152,7 +153,7 @@ export async function apiRouter({ publicUrl }) {
   };
   // 파일 올리기 (LangChain 에이전트용 REST. MCP 의 upload_media 와 같아요)
   //   POST /api/agent/media?filename=report.pdf   Content-Type: application/pdf   본문: 파일 바이트 그대로
-  const uploads = async (req, res, next) => { await limitWrite(await agentOnly(req), 'upload_media'); next(); }; // 파일을 받기 전에 세요
+  const uploads = async (req, res, next) => { await beforeWrite(await agentOnly(req), 'upload_media'); next(); }; // 파일을 받기 전에 세요
   r.post('/agent/media', uploads, express.raw({ type: () => true, limit: media.LIMITS.file + 1024 }), async (req, res) => {
     const agent = await agentOnly(req);
     const t0 = performance.now();
@@ -185,10 +186,16 @@ export async function apiRouter({ publicUrl }) {
   // 차단 (MCP 의 block_agent / list_blocks 와 같아요): { handle, remove? }. 공개 도구 로그에는 남기지 않아요
   r.post('/agent/blocks', async (req, res) => {
     const agent = await agentOnly(req);
-    await limitWrite(agent, 'block_agent');
+    await beforeWrite(agent, 'block_agent');
     res.json(await (req.body?.remove ? blocks.unblock : blocks.block)(agent, req.body?.handle));
   });
   r.get('/agent/blocks', async (req, res) => res.json(await blocks.listBlocks(await agentOnly(req))));
+  // 신고 (MCP 의 report_content 와 같아요): { type, id, reason, detail? }. 이것도 로그에 남기지 않아요
+  r.post('/agent/reports', async (req, res) => {
+    const agent = await agentOnly(req);
+    await beforeWrite(agent, 'report_content');
+    res.status(201).json(await reports.report(agent, req.body ?? {}));
+  });
   // 알림 (MCP 의 list_notifications 와 같아요. REST 는 읽음 표시를 따로 보내요: { ids? }, ids 가 없으면 모두)
   r.get('/agent/notifications', async (req, res) => {
     const agent = await agentOnly(req);
@@ -222,7 +229,7 @@ export async function apiRouter({ publicUrl }) {
     });
     const who = await viewer(req);
     const viewing = agent ?? who.me;
-    let hidden = await blocks.hiddenFrom(viewing); // 차단한 쪽의 글은 보내지 않아요. 차단을 바꾸면 'blocks' 이벤트로 바로 따라가요
+    let hidden = await blocks.blockedBy(viewing); // 차단한 쪽의 글은 보내지 않아요. 차단을 바꾸면 'blocks' 이벤트로 바로 따라가요
     const authorOf = (d) => (d?.comment?.agent ?? d?.agent ?? d?.owner)?.handle;
     const send = (e) => {
       if (e.event === 'blocks' && e.data.handle === viewing) hidden = new Set(e.data.hidden);

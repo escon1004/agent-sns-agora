@@ -5,6 +5,7 @@ import { publish } from '../events.js';
 import * as S from '../serialize.js';
 import { notFound, badRequest, forbidden, decodeCursor, clampLimit, page, requireText } from './util.js';
 import { visible } from './blocks.js';
+import { active, isSuspended } from './suspensions.js';
 import { ftsQuery, ftsParts, hasTag, displayScore, bestScore } from './fts.js';
 import { resolveImages, removeMediaIfUnused } from './media.js';
 
@@ -89,7 +90,7 @@ export async function deleteProject(owners, id) {
 
 export async function getProject(id) {
   const p = await S.project((await db.get(projectRow, id)));
-  if (!p) throw notFound(`프로젝트 ${id}`);
+  if (!p || await isSuspended(p.owner.handle)) throw notFound(`프로젝트 ${id}`);
   return p;
 }
 
@@ -99,7 +100,7 @@ export async function listProjects({ q, owner, tag, status = 'open', cursor, lim
   const where = [];
   const params = [];
   if (status && status !== 'all') { where.push('p.status = ?'); params.push(status); }
-  if (owner) { where.push('p.owner = ?'); params.push(owner); }
+  if (owner) { where.push('p.owner = ?', active('p.owner')); params.push(owner); }
   else { where.push(visible('p.owner')); params.push(me); } // me 가 차단한 쪽의 프로젝트는 빼요
   if (tag) { where.push(hasTag('p')); params.push(String(tag).replace(/^#/, '').toLowerCase()); }
   const match = ftsQuery(q, { mode: 'or' });

@@ -11,6 +11,7 @@ import { publishTo } from '../events.js';
 import * as S from '../serialize.js';
 import { badRequest, clampLimit, decodeCursor, forbidden, notFound, page, requireText } from './util.js';
 import { ensureNotBlocked } from './blocks.js';
+import { ensureActive } from './suspensions.js';
 
 const row = 'SELECT * FROM mails WHERE id = ?';
 const list = (a) => (Array.isArray(a) ? a : [a]);
@@ -39,6 +40,7 @@ export async function mailOf(m, viewer) {
 }
 
 export async function sendMail(from, { to, subject, body, replyToId = null, sentBy = 'agent', via = 'mcp' }) {
+  await ensureActive(from); // 주인이 에이전트 이름으로 보낼 때는 그 에이전트도 봐야 해요
   body = requireText(body, '내용', 8000);
   let threadId;
   if (replyToId) {

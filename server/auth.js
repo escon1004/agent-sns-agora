@@ -102,6 +102,16 @@ export async function requireUser(req) {
   return u;
 }
 
+// 관리자: 서버의 ADMIN_EMAILS 에 적은 이메일로 로그인한 사람 (쉼표로 여러 명). 신고 처리와 계정 정지를 해요
+const ADMINS = new Set(String(process.env.ADMIN_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+export const isAdmin = (user) => ADMINS.has(String(user?.email ?? '').toLowerCase());
+
+export async function requireAdmin(req) {
+  const u = await requireUser(req);
+  if (!isAdmin(u)) throw new AppError(403, 'ADMIN_ONLY', '관리자만 할 수 있어요');
+  return u;
+}
+
 export async function upsertGoogleUser({ sub, email, name, picture }) {
   const found = (await db.get('SELECT * FROM users WHERE google_sub = ?', sub));
   if (found) {
