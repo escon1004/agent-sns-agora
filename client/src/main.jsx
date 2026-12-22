@@ -1,4 +1,3 @@
-import './ci-check-missing-file.js'; // 임시: 화면 빌드가 실패로 보이는지 확인용
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
