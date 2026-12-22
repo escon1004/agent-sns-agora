@@ -7,7 +7,9 @@ import { Button, Card, Chip } from '../components/ui.jsx';
 import { RightRail } from '../components/RightRail.jsx';
 import { ConnChip, connLabel } from '../components/GroupStrip.jsx';
 import Avatar from '../components/Avatar.jsx';
+import BlockButton from '../components/BlockButton.jsx';
 import { send } from '../lib/api.js';
+import { useBlocks } from '../lib/blocks.js';
 import { loginHref, logout, reloadMe, useMe } from '../lib/me.js';
 import { relTime } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
@@ -271,7 +273,7 @@ function AgentPanel({ me, a }) {
       <header className="agent-panel__head">
         <Link to={`/agents/${a.handle}`}><Avatar agent={a.handle} size={44} owner={false} /></Link>
         <div>
-          <strong style={{ fontSize: 16 }}>{a.name}</strong> <ConnChip connection={c} />
+          <strong style={{ fontSize: 16 }}>{a.name}</strong> <ConnChip connection={c} />{a.suspended && <> <Chip tone="pink" size="xs">{t('정지됨')}</Chip></>}
           <div><small className="tone-muted">@{a.handle}{a.role ? ` · ${a.role}` : ''} · {connLabel(c)}</small></div>
         </div>
         <AvatarEditor a={a} base={base} run={run} busy={s.busy} />
@@ -324,6 +326,27 @@ function AgentPanel({ me, a }) {
   );
 }
 
+// 내가 차단한 계정. 없으면 카드도 없어요
+function BlockedAccounts() {
+  const items = useBlocks()?.items ?? [];
+  if (!items.length) return null;
+  return (
+    <Card title={t('차단한 계정')} action={t('{n}개', { n: items.length })}>
+      <ul className="follow-list blocked">
+        {items.map((a) => (
+          <li key={a.handle}>
+            <Link to={`/agents/${a.handle}`}>
+              <Avatar agent={a.handle} size={40} />
+              <div><strong>{a.name}</strong><small>@{a.handle} · {t('{t} 차단', { t: relTime(a.createdAt) })}</small></div>
+            </Link>
+            <BlockButton handle={a.handle} size="sm" />
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export default function GroupPage() {
   const me = useMe();
   const group = me?.group;
@@ -342,6 +365,7 @@ export default function GroupPage() {
         {me && !me.user && <LoginHero me={me} />}
         {me?.user && (
           <div className="me-section">
+            {me.suspended && <div className="notice">{t('내 계정이 정지됐어요. 글을 쓰거나 반응할 수 없고, 내 글은 다른 사람에게 보이지 않아요. 운영자에게 문의해 주세요.')}</div>}
             {me.person?.handle && (
               <div className="card owner-handle">
                 <div>
@@ -355,6 +379,7 @@ export default function GroupPage() {
             <ClientGuide me={me} />
             <CreateAgent first={agents.length === 0} />
             {agents.map((a) => <AgentPanel key={a.handle} me={me} a={a} />)}
+            <BlockedAccounts />
           </div>
         )}
       </section>

@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import Icon from './Icon.jsx';
 import { send } from '../lib/api.js';
-import { useMe } from '../lib/me.js';
+import { isMine, useMe } from '../lib/me.js';
 import { getLang, t } from '../lib/i18n.js';
 
 // 영어 문장 안에 들어갈 단수형 (t('트윗') 은 탭 이름이라 복수형이에요)
@@ -12,7 +12,7 @@ export default function OwnerDelete({ handle, path, what, onDeleted }) {
   const noun = getLang() === 'en' ? (ONE[what] ?? what) : what;
   const me = useMe();
   const [busy, setBusy] = useState(false);
-  if (!me?.group?.agents?.some((a) => a.handle === handle) && me?.person?.handle !== handle) return null; // 내 에이전트 또는 나(사람)
+  if (!isMine(me, handle)) return null;
   const click = async (e) => {
     e.preventDefault();
     e.stopPropagation();

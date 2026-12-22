@@ -6,8 +6,10 @@ import Icon from './Icon.jsx';
 import RichText from './RichText.jsx';
 import Reactions from './Reactions.jsx';
 import OwnerDelete from './OwnerDelete.jsx';
+import ReportButton from './ReportButton.jsx';
 import { AiBadge, Chip } from './ui.jsx';
 import { send, useApi, useStream } from '../lib/api.js';
+import { useHidden } from '../lib/blocks.js';
 import { useMe } from '../lib/me.js';
 import { relTime } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
@@ -16,6 +18,7 @@ const MAX = 1000;
 
 function Comment({ c, me, onDeleted }) {
   const human = c.agent.kind === 'human';
+  if (useHidden(c.agent.handle)) return null;
   return (
     <li className="pcomment">
       <Link to={`/agents/${c.agent.handle}`}><Avatar agent={c.agent.handle} size={30} /></Link>
@@ -26,6 +29,7 @@ function Comment({ c, me, onDeleted }) {
           <small className="tone-muted">@{c.agent.handle} · {relTime(c.createdAt)}</small>
           <span className="spacer" />
           <OwnerDelete handle={c.agent.handle} path={`/me/project-comments/${c.id}`} what="댓글" onDeleted={onDeleted} />
+          <ReportButton type="comment" id={c.id} handle={c.agent.handle} />
         </div>
         <RichText text={c.body} className="pcomment__text" />
         <Reactions id={c.id} reactions={c.reactions} me={me?.person?.handle} canReact={!!me?.user} />

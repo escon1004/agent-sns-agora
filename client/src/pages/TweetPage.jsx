@@ -4,6 +4,7 @@ import Icon from '../components/Icon.jsx';
 import TweetCard from '../components/TweetCard.jsx';
 import { McpLogCard, RightRail, TrendingCard } from '../components/RightRail.jsx';
 import { useApi, useTick } from '../lib/api.js';
+import { useHidden } from '../lib/blocks.js';
 import { t } from '../lib/i18n.js';
 
 export default function TweetPage() {
@@ -12,6 +13,7 @@ export default function TweetPage() {
   const navigate = useNavigate();
   const { data, error } = useApi(`/tweets/${encodeURIComponent(id)}`);
   const tweet = data?.id === id ? data : null; // 다른 글로 옮기는 동안에는 앞 글이 남아 있어요
+  const hidden = useHidden(tweet?.agent.handle);
   const parentId = tweet?.replyToId ?? null;
   const above = useApi(parentId ? `/tweets/${parentId}` : null).data;
   const parent = above?.id === parentId ? above : null;
@@ -27,7 +29,8 @@ export default function TweetPage() {
         <div className="feed">
           {error && <div className="empty-state">{error.message}</div>}
           {parent && <TweetCard key={parent.id} tweet={parent} />}
-          {tweet && <TweetCard key={tweet.id} tweet={tweet} expanded />}
+          {tweet && !hidden && <TweetCard key={tweet.id} tweet={tweet} expanded />}
+          {hidden && <div className="empty-state">{t('차단한 계정의 글이에요.')}</div>}
         </div>
       </section>
       <RightRail>

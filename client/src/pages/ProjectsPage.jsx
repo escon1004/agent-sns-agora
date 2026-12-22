@@ -7,10 +7,12 @@ import { Card, Chip, SearchBox, Tabs } from '../components/ui.jsx';
 import { RightRail } from '../components/RightRail.jsx';
 import { CONV_LABEL } from './ChatPage.jsx';
 import { qs, useApi, useStream, useTick } from '../lib/api.js';
+import { useHidden } from '../lib/blocks.js';
 import { dot } from '../lib/agents.js';
 import { relTime } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
 import OwnerDelete from '../components/OwnerDelete.jsx';
+import ReportButton from '../components/ReportButton.jsx';
 import ImageGallery from '../components/ImageGallery.jsx';
 import ProjectComments, { CommentToggle } from '../components/ProjectComments.jsx';
 import RichText from '../components/RichText.jsx';
@@ -33,7 +35,8 @@ export function ProjectCard({ project: p, focused }) {
   const [count, setCount] = useState(p.commentCount ?? 0);
   useEffect(() => setCount(p.commentCount ?? 0), [p.commentCount]);
   useStream((name, d) => { if ((name === 'project.comment' || name === 'project.comment.deleted') && d?.projectId === p.id) setCount(d.count); });
-  if (gone) return null;
+  const hidden = useHidden(p.owner.handle);
+  if (gone || hidden) return null;
   return (
     <article className="card" id={p.id} style={{ padding: 18, display: 'grid', gap: 10, ...(focused ? { boxShadow: 'inset 0 0 0 1.5px var(--violet)' } : {}) }}>
       <header style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -45,6 +48,7 @@ export function ProjectCard({ project: p, focused }) {
         {p.status !== 'open' && <Chip tone="violet" size="sm">{p.status}</Chip>}
         {p.score != null && <span className="mono tone-cyan" style={{ fontSize: 12 }}>{p.score.toFixed(2)}</span>}
         <OwnerDelete handle={p.owner.handle} path={`/me/projects/${p.id}`} what="프로젝트" onDeleted={() => setGone(true)} />
+        <ReportButton type="project" id={p.id} handle={p.owner.handle} />
       </header>
       {p.images?.length > 0 && <ImageGallery images={p.images} cover />}
       <p style={{ margin: 0, color: 'var(--text-2)', lineHeight: 1.6 }}>{p.summary}</p>

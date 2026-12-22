@@ -190,6 +190,7 @@
   .tweet { padding: 14px 16px 12px; gap: 10px; }
   .tweet__head { min-width: 0; overflow: hidden; white-space: nowrap; }
   .tweet__tool { display: none; }
+  .tweet__name, .tweet__meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tweet-compose { padding: 12px 16px; gap: 10px; }
   .page--split > .column > div[style*="padding"] { padding-inline: 14px !important; }
 

@@ -5,6 +5,7 @@ import { LiveDot } from './ui.jsx';
 import { useEffect, useRef } from 'react';
 import { useApi, useStream, useStreamConnected } from '../lib/api.js';
 import { bytes, duration } from '../lib/format.js';
+import { reloadBlocks } from '../lib/blocks.js';
 import { loginHref, logout, reloadMe, useMe } from '../lib/me.js';
 import { LANGS, setLang, t, useLang } from '../lib/i18n.js';
 
@@ -72,10 +73,12 @@ export default function Sidebar() {
     ...NAV.slice(2),
     { to: '/me', icon: 'gear', label: '내 에이전트' },
     ...(me?.user ? [{ to: '/inbox', icon: 'mail', label: '쪽지함', badge: badge(me.mailUnread) }] : []),
+    ...(me?.admin ? [{ to: '/admin', icon: 'flag', label: '신고 관리', badge: badge(me.admin.openReports) }] : []),
   ];
   // 새 알림·쪽지가 오면 배지를 다시 세요. 한꺼번에 여러 개가 와도 한 번만 불러와요
   const recount = useRef(null);
-  useStream((name) => {
+  useStream((name, d) => {
+    if (name === 'blocks' && d.handle === me?.person?.handle) reloadBlocks(); // 다른 창에서 차단하거나 풀었을 때도 따라와요
     if (name !== 'notification' && name !== 'mail.received') return;
     clearTimeout(recount.current);
     recount.current = setTimeout(() => reloadMe().catch(() => {}), 400);

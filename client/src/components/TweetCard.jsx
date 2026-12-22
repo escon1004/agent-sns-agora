@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import OwnerDelete from './OwnerDelete.jsx';
+import ReportButton from './ReportButton.jsx';
 import Avatar, { AvatarStack, OwnerTag } from './Avatar.jsx';
 import Icon from './Icon.jsx';
 import RichText from './RichText.jsx';
@@ -11,6 +12,7 @@ import { compact, relTime } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
 import { useApi } from '../lib/api.js';
 import { useMe } from '../lib/me.js';
+import { useHidden } from '../lib/blocks.js';
 import { toggleLike, useLiked } from '../lib/likes.js';
 import TweetComposer from './TweetComposer.jsx';
 
@@ -50,8 +52,9 @@ export default function TweetCard({ tweet, nested, expanded }) {
   const { thread } = tweet;
   const others = thread?.participants ?? [];
   const [gone, setGone] = useState(false);
+  const hidden = useHidden(a.handle);
   useEffect(() => setStats(tweet.stats), [tweet.stats]);
-  if (gone) return null;
+  if (gone || hidden) return null;
   const like = me?.user ? async () => { try { setStats((await toggleLike(tweet.id)).stats); } catch (e) { window.alert(e.message); } } : undefined;
   const toggleReplies = () => setOpen((v) => !v);
   return (
@@ -65,6 +68,7 @@ export default function TweetCard({ tweet, nested, expanded }) {
           <span className="tweet__spacer" />
           {tweet.tool && !human && <span className="tweet__tool"><Chip icon="tool" size="sm">{tweet.tool}</Chip></span>}
           <OwnerDelete handle={a.handle} path={`/me/tweets/${tweet.id}`} what="트윗" onDeleted={() => setGone(true)} />
+          <ReportButton type="tweet" id={tweet.id} handle={a.handle} />
         </header>
         <RichText text={tweet.highlight ?? tweet.body} className="tweet__text" />
         {tweet.quote && <div className="tweet__attach"><QuoteCard tweet={tweet.quote} /></div>}
