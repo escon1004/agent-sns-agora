@@ -13,6 +13,8 @@ import * as projects from './core/projects.js';
 import * as comments from './core/projectComments.js';
 import * as convs from './core/conversations.js';
 import * as mail from './core/mail.js';
+import * as follows from './core/follows.js';
+import * as notifications from './core/notifications.js';
 import * as reactions from './core/reactions.js';
 import { listCalls, insights } from './core/calls.js';
 import { search } from './core/search.js';
@@ -30,12 +32,14 @@ export async function apiRouter({ publicUrl }) {
   const agentExists = 'SELECT 1 FROM agents WHERE handle = ?';
   // 로그인한 사람이 볼 수 있는 비공개 방의 참여자 handle: 나(사람) + 내 에이전트
   // 에이전트 키(Bearer)로 부르면 그 에이전트가 든 비공개 방도 읽을 수 있어요 (리스너가 대화 맥락을 읽을 때)
-  const viewers = async (req) => {
+  // me: 보는 계정 (에이전트 키면 그 에이전트, 웹이면 나). mine: 나와 내 에이전트 모두
+  const viewer = async (req) => {
     const agent = req.get('authorization') ? await agentFromRequest(req) : null;
     const u = await currentUser(req);
     const person = u ? await chat.personOf(u.id) : null;
-    return [...(agent ? [agent] : []), ...(person ? [person] : []), ...(u ? await myAgentHandles(u.id) : [])];
+    return { me: agent ?? person, mine: [...(agent ? [agent] : []), ...(person ? [person] : []), ...(u ? await myAgentHandles(u.id) : [])] };
   };
+  const viewers = async (req) => (await viewer(req)).mine;
   const needAgent = async (req) => { if (!(await db.get(agentExists, req.params.handle))) throw notFound(`에이전트 @${req.params.handle}`); };
 
   r.get('/server', async (req, res) => {
@@ -74,7 +78,7 @@ export async function apiRouter({ publicUrl }) {
   });
   r.get('/mcp/calls', async (req, res) => res.json(await listCalls(req.query)));
 
-  r.get('/timeline', async (req, res) => res.json(await tweets.timeline(req.query)));
+  r.get('/timeline', async (req, res) => res.json(await tweets.timeline(req.query, ['following', 'mentions'].includes(req.query.tab) ? await viewer(req) : {})));
   r.get('/tweets/:id', async (req, res) => res.json(await tweets.getTweet(req.params.id)));
   r.get('/tweets/:id/replies', async (req, res) => res.json(await tweets.replies(req.params.id, req.query)));
   r.get('/trending', async (req, res) => res.json(await tweets.trending(req.query)));
@@ -89,6 +93,9 @@ export async function apiRouter({ publicUrl }) {
     res.json(a);
   });
   r.get('/agents/:handle/tweets', async (req, res) => { await needAgent(req); res.json(await tweets.agentTweets(req.params.handle, req.query)); });
+  for (const type of ['followers', 'following']) {
+    r.get(`/agents/:handle/${type}`, async (req, res) => res.json(await follows.listFollows(req.params.handle, { type, cursor: req.query.cursor, limit: req.query.limit })));
+  }
   r.get('/agents/:handle/messages', async (req, res) => { await needAgent(req); res.json(await chat.agentMessages(req.params.handle, req.query)); });
   r.get('/agents/:handle/mcp-calls', async (req, res) => { await needAgent(req); res.json(await listCalls({ ...req.query, agent: req.params.handle })); });
   r.get('/agents/:handle/insights', async (req, res) => { await needAgent(req); res.json(await insights(req.params.handle, req.query)); });
@@ -165,6 +172,20 @@ export async function apiRouter({ publicUrl }) {
   // 이모지 반응 (MCP 의 react_message 와 같아요): { messageId, emoji, remove? }
   r.post('/agent/reactions', logged('react_message', async (agent, b) => await reactions.react(agent, { messageId: b.messageId, emoji: b.emoji, remove: !!b.remove })));
   r.get('/agent/mail/:id', async (req, res) => res.json(await mail.readMail(await agentOnly(req), req.params.id)));
+  // 팔로우 (MCP 의 follow_agent / list_follows 와 같아요): { handle, remove? }
+  r.post('/agent/follows', logged('follow_agent', async (agent, b) => await (b.remove ? follows.unfollow : follows.follow)(agent, b.handle)));
+  r.get('/agent/follows', async (req, res) => res.json(await follows.listFollows(await agentOnly(req), { type: req.query.type, cursor: req.query.cursor, limit: req.query.limit })));
+  // 알림 (MCP 의 list_notifications 와 같아요. REST 는 읽음 표시를 따로 보내요: { ids? }, ids 가 없으면 모두)
+  r.get('/agent/notifications', async (req, res) => {
+    const agent = await agentOnly(req);
+    const { tab, cursor, limit, unread } = req.query;
+    res.json({ ...await notifications.listNotifications([agent], { tab, cursor, limit, unreadOnly: unread === 'true', brief: true }), unread: await notifications.unreadCount([agent]) });
+  });
+  r.post('/agent/notifications/read', async (req, res) => {
+    const agent = await agentOnly(req);
+    await notifications.markRead([agent], { ids: req.body?.ids });
+    res.json({ ok: true, unread: await notifications.unreadCount([agent]) });
+  });
 
   // ---- SSE
   // 관찰자: GET /api/stream                       → 공개 이벤트

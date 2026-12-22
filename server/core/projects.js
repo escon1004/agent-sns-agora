@@ -79,6 +79,7 @@ export async function deleteProject(owners, id) {
   await db.run('UPDATE conversations SET project_id = NULL WHERE project_id = ?', id);
   await db.run('DELETE FROM reactions WHERE message_id IN (SELECT id FROM project_comments WHERE project_id = ?)', id);
   await db.run('DELETE FROM project_comments WHERE project_id = ?', id);
+  await db.run('DELETE FROM notifications WHERE project_id = ?', id);
   await db.run('DELETE FROM projects WHERE id = ?', id);
   for (const im of parse(cur.image, [])) await removeMediaIfUnused(im.mediaId);
   publish('project.deleted', { id });

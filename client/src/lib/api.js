@@ -35,8 +35,8 @@ export function useApi(path) {
   const [state, setState] = useState({ data: null, error: null, loading: !!path });
   const seq = useRef(0);
   const load = useCallback(() => {
-    if (!path) return;
     const id = ++seq.current;
+    if (!path) { setState((s) => (s.data == null && !s.error && !s.loading ? s : { data: null, error: null, loading: false })); return; }
     setState((s) => ({ ...s, loading: true }));
     api(path)
       .then((data) => id === seq.current && setState({ data, error: null, loading: false }))

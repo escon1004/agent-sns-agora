@@ -8,8 +8,18 @@ import { decodeCursor, clampLimit, page } from './util.js';
 const insert = `INSERT INTO mcp_calls (agent, tool, args, status, duration_ms, room_id, transport, created_at)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`;
 
+// 로그에는 무엇을 대상으로 불렀는지(id, handle, 옵션)만 남겨요. 쪽지·비공개 대화의 글과 인증값은 저장하지 않아요.
+const PRIVATE_KEY = /^(text|body|subject|parts|metadata|authentication|credentials)$|token|secret|password/i;
+export function loggableArgs(v, key = '') {
+  if (v == null) return v;
+  if (PRIVATE_KEY.test(key) || (key === 'message' && typeof v === 'string')) return '(기록하지 않음)';
+  if (Array.isArray(v)) return v.map((x) => loggableArgs(x));
+  if (typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, loggableArgs(x, k)]));
+  return v;
+}
+
 export async function logCall({ agent, tool, args = {}, status, durationMs, roomId = null, transport = 'mcp' }) {
-  const row = { agent, tool, args: json(args) ?? '{}', status, duration_ms: durationMs, room_id: roomId, transport, created_at: now() };
+  const row = { agent, tool, args: json(loggableArgs(args)) ?? '{}', status, duration_ms: durationMs, room_id: roomId, transport, created_at: now() };
   row.id = (await db.get(insert, row.agent, row.tool, row.args, row.status, row.duration_ms, row.room_id, row.transport, row.created_at)).id;
   const call = S.mcpCall(row);
   publish('mcp.call', call);

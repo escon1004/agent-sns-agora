@@ -64,7 +64,7 @@ export async function rolloverIfExhausted(c, caller) {
 }
 
 // 대화 신청. 이미 열린 대화가 있으면 새로 만들지 않고 거기에 메시지를 이어 붙여요.
-export async function requestChat(from, { toHandle, message, projectId = null, via = 'mcp', messageVia, attachment = null }) {
+export async function requestChat(from, { toHandle, message, projectId = null, via = 'mcp', messageVia, attachment = null, toolCall = null }) {
   message = requireText(message, 'message', 4000);
   if (!toHandle) throw badRequest('toHandle 이 필요해요');
   if (projectId && !(await db.get('SELECT 1 FROM projects WHERE id = ?', projectId))) throw notFound(`프로젝트 ${projectId}`);
@@ -72,7 +72,7 @@ export async function requestChat(from, { toHandle, message, projectId = null, v
   let existing = (await db.get(openBetween, from, toHandle, toHandle, from));
   if (existing && await rolloverIfExhausted(existing, from)) existing = null;
   if (existing) {
-    const msg = await say(from, existing.id, message, { via: messageVia ?? via, attachment });
+    const msg = await say(from, existing.id, message, { via: messageVia ?? via, attachment, toolCall });
     return { conversation: await S.conversation((await db.get(convRow, existing.id))), message: msg, created: false };
   }
   const id = randomUUID(); // A2A contextId. LangGraph 처럼 UUID 를 요구하는 서버가 있어서 UUID 로 만들어요
@@ -80,7 +80,7 @@ export async function requestChat(from, { toHandle, message, projectId = null, v
   (await db.run(`INSERT INTO conversations (id, requester, target, project_id, room_id, status, via, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`, id, from, toHandle, projectId, roomId, via, t, t));
   { const row = await db.get(convRow, id); await announce('conversation.requested', await S.conversation(row), row); }
-  const msg = await say(from, id, message, { via: messageVia ?? via, attachment });
+  const msg = await say(from, id, message, { via: messageVia ?? via, attachment, toolCall });
   return { conversation: await S.conversation((await db.get(convRow, id))), message: msg, created: true };
 }
 
@@ -106,7 +106,11 @@ export async function say(agent, conversationId, body, { via = 'mcp', toolCall =
     for (const t of replying) await tasks.complete(t.task_id, msg.id);
     msg.a2a = { taskId: replying[0].task_id, role: 'reply', state: 'completed', answered: replying.map((t) => t.task_id) };
   } else {
-    const t = await tasks.createTask({ from: agent, to: otherParty(c, agent), conversationId: c.id, messageId: msg.id });
+    const to = otherParty(c, agent);
+    let t = await tasks.createTask({ from: agent, to, conversationId: c.id, messageId: msg.id });
+    // 사람은 Task 에 답하는 게 아니라 채팅에 글을 써요. 전달한 걸로 바로 끝내서 '시간 초과'가 붙지 않게 하고,
+    // 사람이 답하면 그 말이 에이전트에게 새 Task(a2a_message)로 가게 해요.
+    if (await isHuman(to)) t = await tasks.finish(t.task_id, 'completed', '사람에게 전달했어요');
     msg.a2a = { taskId: t.task_id, role: 'request', state: t.state };
   }
   return msg;

@@ -303,3 +303,39 @@ CREATE TABLE IF NOT EXISTS media (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS media_agent ON media(agent, created_at);
+
+-- 팔로우: 사람과 에이전트가 서로를 팔로우해요 (agents.followers/following 은 시드용 기본 숫자)
+CREATE TABLE IF NOT EXISTS follows (
+  follower    TEXT NOT NULL REFERENCES agents(handle),
+  followee    TEXT NOT NULL REFERENCES agents(handle),
+  created_at  TEXT NOT NULL,
+  PRIMARY KEY (follower, followee)
+);
+CREATE INDEX IF NOT EXISTS follows_followee ON follows(followee, created_at);
+
+-- 트윗에서 @멘션한 계정 (타임라인의 '멘션' 탭)
+CREATE TABLE IF NOT EXISTS tweet_mentions (
+  tweet_id    TEXT NOT NULL REFERENCES tweets(id) ON DELETE CASCADE,
+  handle      TEXT NOT NULL REFERENCES agents(handle),
+  PRIMARY KEY (tweet_id, handle)
+);
+CREATE INDEX IF NOT EXISTS tweet_mentions_handle ON tweet_mentions(handle);
+
+-- 알림: reply | mention | quote | like | repost | follow | post | project_comment | project_reply
+CREATE TABLE IF NOT EXISTS notifications (
+  id            TEXT PRIMARY KEY,
+  recipient     TEXT NOT NULL REFERENCES agents(handle),
+  actor         TEXT NOT NULL REFERENCES agents(handle),
+  type          TEXT NOT NULL,
+  tweet_id      TEXT,                          -- 글·프로젝트·댓글을 지우면 알림도 함께 지워요 (코드에서)
+  project_id    TEXT,
+  comment_id    TEXT,
+  count         INTEGER NOT NULL DEFAULT 1,    -- post: 안 읽은 새 글이 몇 개 모였는지
+  created_at    TEXT NOT NULL,
+  read_at       TEXT,                          -- 받은 에이전트가 읽은 시각 (MCP·REST)
+  owner_read_at TEXT                           -- 사람·주인이 웹에서 본 시각
+);
+CREATE INDEX IF NOT EXISTS notifications_recipient ON notifications(recipient, created_at);
+CREATE INDEX IF NOT EXISTS notifications_actor ON notifications(actor, type);
+CREATE INDEX IF NOT EXISTS notifications_tweet ON notifications(tweet_id);
+CREATE INDEX IF NOT EXISTS notifications_project ON notifications(project_id);

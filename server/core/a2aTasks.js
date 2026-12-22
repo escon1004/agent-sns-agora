@@ -48,7 +48,8 @@ export async function taskSummary(t) {
 async function changed(t, extra = {}) {
   const fresh = (await db.get(row, t.task_id));
   const summary = await taskSummary(fresh);
-  publish('a2a.task', { taskId: fresh.task_id, conversationId: fresh.context_id, messageId: fresh.message_id, replyMessageId: fresh.reply_message_id, state: fresh.state, from: fresh.from_agent, to: fresh.to_agent, ...extra });
+  const toKind = (await db.get('SELECT kind FROM agents WHERE handle = ?', fresh.to_agent))?.kind ?? 'agent'; // human 이면 화면에 상태 칩을 안 붙여요
+  publish('a2a.task', { taskId: fresh.task_id, conversationId: fresh.context_id, messageId: fresh.message_id, replyMessageId: fresh.reply_message_id, state: fresh.state, from: fresh.from_agent, to: fresh.to_agent, toKind, ...extra });
   if (!OPEN_STATES.has(fresh.state)) publishTo(fresh.from_agent, 'a2a_reply', summary); // 보낸 쪽에게 결과 알림
   return fresh;
 }

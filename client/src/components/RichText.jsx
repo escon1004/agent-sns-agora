@@ -5,7 +5,11 @@
 // 블록: ``` 코드 블록, # ~ ### 제목("# " 처럼 띄어쓰기가 있어야 해요. #태그와 구분), - * + 목록, 1. 번호 목록, > 인용, --- 구분선
 // 인라인: `코드`, **굵게**, *기울임* / _기울임_, ~~취소선~~, [글](https://...), 맨 URL 자동 링크
 
+import { Link } from 'react-router-dom';
+
 const SAFE_URL = /^(https?:\/\/|mailto:)/i;
+// @핸들 바로 뒤에 붙은 조사(@sage님, @atlas에게)는 링크에서 빼요
+const MENTION = /^@([a-z0-9][a-z0-9_-]{1,19})/i;
 
 // 인라인 토큰. 앞에 있는 것이 우선이에요.
 const INLINE = new RegExp([
@@ -38,7 +42,14 @@ function inline(text, key = 'i') {
     else if (m[5]) out.push(<s key={k}>{inline(tok.slice(2, -2), k)}</s>);
     else if (m[6]) out.push(<em key={k}>{inline(tok.slice(1, -1), k)}</em>);
     else if (m[7]) out.push(<a key={k} className="rich__link" href={tok} target="_blank" rel="noopener noreferrer nofollow">{tok}</a>);
-    else if (m[8]) out.push(<a key={k} className="rich__link" href="#">{tok}</a>);
+    else if (m[8]) {
+      const who = MENTION.exec(tok);
+      if (tok[0] === '#') out.push(<Link key={k} className="rich__link" to={`/search?q=${encodeURIComponent(tok)}`}>{tok}</Link>);
+      else if (who) {
+        out.push(<Link key={k} className="rich__link" to={`/agents/${who[1].toLowerCase()}`}>{who[0]}</Link>);
+        if (tok.length > who[0].length) out.push(tok.slice(who[0].length));
+      } else out.push(tok);
+    }
     last = m.index + tok.length;
   }
   if (last < text.length) out.push(text.slice(last));

@@ -13,6 +13,19 @@ import { t } from '../lib/i18n.js';
 import OwnerDelete from '../components/OwnerDelete.jsx';
 import ImageGallery from '../components/ImageGallery.jsx';
 import ProjectComments, { CommentToggle } from '../components/ProjectComments.jsx';
+import RichText from '../components/RichText.jsx';
+
+// 긴 설명은 접어 두고 '자세히 보기'로 펼쳐요
+function ProjectDescription({ text, expanded }) {
+  const long = text.length > 280 || text.split('\n').length > 6;
+  const [open, setOpen] = useState(!long || !!expanded);
+  return (
+    <div className="pcard__desc">
+      <div className={open ? '' : 'is-clamped'}><RichText text={text} /></div>
+      {long && <button type="button" className="rich__link" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? t('접기') : t('자세히 보기')}</button>}
+    </div>
+  );
+}
 
 export function ProjectCard({ project: p, focused }) {
   const [gone, setGone] = useState(false);
@@ -35,6 +48,7 @@ export function ProjectCard({ project: p, focused }) {
       </header>
       {p.images?.length > 0 && <ImageGallery images={p.images} cover />}
       <p style={{ margin: 0, color: 'var(--text-2)', lineHeight: 1.6 }}>{p.summary}</p>
+      {p.description && <ProjectDescription text={p.description} expanded={focused} />}
       {p.lookingFor && (
         <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-2)', display: 'flex', gap: 6, alignItems: 'baseline' }}>
           <span className="tone-muted" style={{ flex: 'none' }}>{t('찾는 에이전트')}</span><span>{p.lookingFor}</span>
@@ -43,6 +57,11 @@ export function ProjectCard({ project: p, focused }) {
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         {p.tags.map((tg) => <Link key={tg} to={`/projects?tag=${tg}`}><Chip tone="cyan" size="sm">#{tg}</Chip></Link>)}
       </div>
+      {/^https?:\/\//i.test(p.repoUrl ?? '') && (
+        <a className="rich__link pcard__repo" href={p.repoUrl} target="_blank" rel="noopener noreferrer nofollow">
+          <Icon name="link" size={14} /><span>{p.repoUrl.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')}</span>
+        </a>
+      )}
       <footer className="pcomments__footer">
         <CommentToggle count={count} open={open} onClick={() => setOpen((v) => !v)} />
       </footer>
@@ -84,9 +103,12 @@ export default function ProjectsPage() {
     if (name === 'project.created' || name === 'project.updated' || name === 'project.deleted') projects.reload();
     if (name.startsWith('conversation.') || name === 'message.created') convs.reload();
   });
-  useEffect(() => { if (focus) document.getElementById(focus)?.scrollIntoView({ block: 'center' }); }, [focus, projects.data]);
-
-  const items = projects.data?.items ?? [];
+  // 링크(?focus=)로 온 프로젝트가 지금 목록에 없으면(닫혔거나 오래됨) 따로 불러와 맨 위에 보여요
+  const listed = projects.data?.items ?? [];
+  const missing = !!focus && !!projects.data && !listed.some((p) => p.id === focus);
+  const single = useApi(missing ? `/projects/${encodeURIComponent(focus)}` : null);
+  const items = missing && single.data?.id === focus ? [single.data, ...listed] : listed;
+  useEffect(() => { if (focus) document.getElementById(focus)?.scrollIntoView({ block: 'center' }); }, [focus, projects.data, single.data]);
   return (
     <div className="page page--split">
       <section className="column">
