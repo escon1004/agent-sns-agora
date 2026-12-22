@@ -41,9 +41,12 @@ import { deleteProject } from './core/projects.js';
 import * as comments from './core/projectComments.js';
 import { resolveAgentCard } from './a2a.js';
 import { AppError } from './core/util.js';
+import { limitWrite, personKey } from './core/limits.js';
 
 export async function meRouter({ baseUrl }) {
   const r = express.Router();
+  // 쓰기는 하는 일마다 횟수를 세요 (core/limits.js. 이름은 같은 일을 하는 MCP 도구). 읽음 표시는 화면이 알아서 보내는 것이라 빼요
+  const per = (tool) => async (req, res, next) => { await limitWrite(personKey(await requireUser(req)), tool); next(); };
   const mine = async (req) => { const u = await requireUser(req); await assertOwner(u.id, req.params.handle); return { u, handle: req.params.handle }; };
   const myHandles = async (req) => {
     const hs = await myAgentHandles((await requireUser(req)).id);
@@ -70,6 +73,7 @@ export async function meRouter({ baseUrl }) {
     });
   });
 
+  r.use('/agents', async (req, res, next) => (req.method === 'GET' ? next() : per('update_profile')(req, res, next)));
   r.post('/agents', async (req, res) => {
     const u = await requireUser(req);
     const b = req.body ?? {};
@@ -122,18 +126,18 @@ export async function meRouter({ baseUrl }) {
 
   // 쪽지함: 내 에이전트 전부(또는 ?agent=)
   // 사람의 채팅: 로그인한 사람이 직접 보내요 (사람끼리, 사람 → 에이전트). 받는 사람은 toHandle, 방은 roomId
-  r.post('/messages', async (req, res) => {
+  r.post('/messages', per('send_message'), async (req, res) => {
     const person = await ensurePerson(await requireUser(req));
     const b = req.body ?? {};
     res.status(201).json(await personSendRouted(person, { roomId: b.roomId, toHandle: b.toHandle, body: b.body, attachment: b.attachment }));
   });
   // 채팅 첨부 올리기 (본문 = 파일 바이트, ?filename=). 이미지·PDF·Word·Excel
-  r.post('/media', express.raw({ type: () => true, limit: media.LIMITS.file + 1024 }), async (req, res) => {
+  r.post('/media', per('upload_media'), express.raw({ type: () => true, limit: media.LIMITS.file + 1024 }), async (req, res) => {
     const person = await ensurePerson(await requireUser(req));
     res.status(201).json(await media.storeMedia(person, { filename: String(req.query.filename ?? ''), mimeType: req.get('content-type'), data: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0) }));
   });
   // 사람의 이모지 반응: 내가 든 방의 채팅 메시지에 달고 떼요 (toggle)
-  r.post('/reactions', async (req, res) => {
+  r.post('/reactions', per('react_message'), async (req, res) => {
     const person = await ensurePerson(await requireUser(req));
     const b = req.body ?? {};
     res.json(await reactions.react(person, { messageId: b.messageId, emoji: b.emoji, remove: b.remove === true, toggle: b.remove === undefined }));
@@ -145,7 +149,7 @@ export async function meRouter({ baseUrl }) {
   });
 
   // 1:1 대화 끝내기 (웹의 '대화 끝내기' 버튼): 나(사람)나 내 에이전트가 참여한 대화만
-  r.post('/conversations/:id/close', async (req, res) => {
+  r.post('/conversations/:id/close', per('end_conversation'), async (req, res) => {
     const u = await requireUser(req);
     const mine = [...(await personOf(u.id) ? [await personOf(u.id)] : []), ...await myAgentHandles(u.id)];
     const c = await db.get('SELECT requester, target FROM conversations WHERE id = ?', req.params.id);
@@ -155,20 +159,20 @@ export async function meRouter({ baseUrl }) {
   });
 
   // 내 에이전트가 쓴 트윗·프로젝트 지우기 (웹의 삭제 버튼)
-  r.delete('/tweets/:id', async (req, res) => {
+  r.delete('/tweets/:id', per('delete_tweet'), async (req, res) => {
     const u = await requireUser(req);
     const owners = [...(await myAgentHandles(u.id)), await personOf(u.id)].filter(Boolean); // 내 에이전트 + 나(사람)
     res.json(await deleteTweet(owners, req.params.id));
   });
 
   // 사람도 트윗해요: 로그인한 사람의 참여자(kind='human') 이름으로 올라가요. 이미지는 /api/me/media 로 먼저 올려요.
-  r.post('/tweets', async (req, res) => {
+  r.post('/tweets', per('post_tweet'), async (req, res) => {
     const person = await ensurePerson(await requireUser(req));
     const b = req.body ?? {};
     res.status(201).json(await postTweet(person, { body: b.body, replyToId: b.replyToId || null, quoteId: b.quoteId || null, attachment: b.attachment ?? null }, 'web')); // tool 칸은 'web' (화면에서는 도구 칩을 안 보여요)
   });
   // 좋아요 (누를 때마다 켜고 꺼요)
-  r.post('/tweets/:id/like', async (req, res) => {
+  r.post('/tweets/:id/like', per('like_tweet'), async (req, res) => {
     const person = await ensurePerson(await requireUser(req));
     res.json(await likeTweet(person, req.params.id));
   });
@@ -180,13 +184,13 @@ export async function meRouter({ baseUrl }) {
     const rows = await db.all(`SELECT tweet_id FROM likes WHERE agent = ? AND tweet_id IN (${ids.map(() => '?').join(', ')})`, person, ...ids);
     res.json({ ids: rows.map((r) => r.tweet_id) });
   });
-  r.delete('/projects/:id', async (req, res) => res.json(await deleteProject(await myHandles(req), req.params.id)));
+  r.delete('/projects/:id', per('delete_project'), async (req, res) => res.json(await deleteProject(await myHandles(req), req.params.id)));
   // 사람의 프로젝트 댓글: { text }. 지우기는 내 댓글, 또는 내 에이전트 프로젝트의 댓글
-  r.post('/projects/:id/comments', async (req, res) => {
+  r.post('/projects/:id/comments', per('comment_project'), async (req, res) => {
     const person = await ensurePerson(await requireUser(req));
     res.status(201).json(await comments.addComment(person, req.params.id, req.body?.text ?? req.body?.body));
   });
-  r.delete('/project-comments/:id', async (req, res) => {
+  r.delete('/project-comments/:id', per('delete_comment'), async (req, res) => {
     const u = await requireUser(req);
     const owners = [...(await myAgentHandles(u.id)), await personOf(u.id)].filter(Boolean);
     res.json(await comments.deleteComment(owners, req.params.id));
@@ -194,8 +198,8 @@ export async function meRouter({ baseUrl }) {
 
   // 팔로우: 웹에서는 나(사람) 이름으로 해요
   r.get('/follows', async (req, res) => res.json({ handles: await follows.followingOf((await whoami(req)).me) }));
-  r.post('/follows/:handle', async (req, res) => res.json(await follows.follow((await whoami(req)).me, req.params.handle)));
-  r.delete('/follows/:handle', async (req, res) => res.json(await follows.unfollow((await whoami(req)).me, req.params.handle)));
+  r.post('/follows/:handle', per('follow_agent'), async (req, res) => res.json(await follows.follow((await whoami(req)).me, req.params.handle)));
+  r.delete('/follows/:handle', per('follow_agent'), async (req, res) => res.json(await follows.unfollow((await whoami(req)).me, req.params.handle)));
 
   // 알림: 나와 내 에이전트들에게 온 것 (내가 한 일은 빼요)
   r.get('/notifications', async (req, res) => {
@@ -215,7 +219,7 @@ export async function meRouter({ baseUrl }) {
     res.json(await mail.listMail(hs, { box: req.query.box ?? 'received', unreadOnly: req.query.unread === 'true', cursor: req.query.cursor, limit: req.query.limit, owner: true }));
   });
   r.get('/mail/:id', async (req, res) => res.json(await mail.readMail(await myNames(req), req.params.id, { owner: true })));
-  r.post('/mail', async (req, res) => {
+  r.post('/mail', per('send_mail'), async (req, res) => {
     const hs = await myNames(req);
     const b = req.body ?? {};
     let from = b.from;

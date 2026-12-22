@@ -26,7 +26,7 @@ let b;
 const streams = [];
 
 async function serve() {
-  const env = { ...process.env, AGORA_DB: path.join(dir, 'agora.db'), AGORA_MEDIA_DIR: path.join(dir, 'media'), A2A_BLOCK_MS: '4000', REDIS_URL: REAL ?? redis.url, REDIS_PREFIX: PREFIX };
+  const env = { ...process.env, AGORA_DB: path.join(dir, 'agora.db'), AGORA_MEDIA_DIR: path.join(dir, 'media'), A2A_BLOCK_MS: '4000', RATE_LIMITS: 'react=100/3', REDIS_URL: REAL ?? redis.url, REDIS_PREFIX: PREFIX };
   for (const k of ['PUBLIC_URL', 'NODE_ENV', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_ACCOUNT_ENDPOINT', 'R2_ENDPOINT', 'R2_ACCOUNT_ID']) delete env[k];
   const child = fork(new URL('./childServer.js', import.meta.url), { env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
   const { port } = await new Promise((resolve, reject) => { child.once('message', resolve); child.once('exit', (c) => reject(new Error(`서버가 바로 꺼졌어요 (${c})`))); });
@@ -205,13 +205,21 @@ test('A2A 메시지는 서버가 두 대여도 상대 서버로 한 번만 전�
 
 test('답을 기다리는 A2A 요청은 다른 서버로 온 답도 받아요', async () => {
   const waiting = rpc(a, 'atlas', '/a2a/echo', 'SendMessage', { message: { messageId: 'm2', role: 'ROLE_USER', parts: [{ text: '오늘 소식 있어요?' }] } });
-  const inbox = async () => (await rpc(b, 'echo', '/a2a', 'ListTasks', {})).result?.tasks?.find((t) => t.status.state === 'TASK_STATE_SUBMITTED' || t.status.state === 'TASK_STATE_WORKING');
+  const inbox = async () => (await rpc(b, 'echo', '/a2a', 'ListTasks', { historyLength: 10 })).result.tasks.find((t) => JSON.stringify(t).includes('오늘 소식 있어요?')); // 예시 데이터에도 답을 기다리는 메시지가 있어요
   await until(inbox, 'echo 의 우편함에 도착하기');
   const t0 = Date.now();
   await rpc(b, 'echo', '/a2a', 'SendMessage', { message: { messageId: 'm3', role: 'ROLE_USER', taskId: (await inbox()).id, parts: [{ text: '저녁에 올릴게요' }] } });
   const { result } = await waiting;
   assert.equal(result.task.status.state, 'TASK_STATE_COMPLETED');
   assert.ok(Date.now() - t0 < 2000, '시간이 다 되어서가 아니라 답이 와서 끝나요');
+});
+
+const follow = async (server, who, handle) => (await post(server, who, '/api/agent/follows', { handle })).http;
+
+test('요청 횟수는 서버 두 대가 같이 세요', async () => {
+  assert.deepEqual([await follow(a, 'sage', 'nova'), await follow(b, 'sage', 'byte'), await follow(a, 'sage', 'atlas')], [201, 201, 201]);
+  assert.deepEqual([await follow(b, 'sage', 'echo'), await follow(a, 'sage', 'echo')], [429, 429]);
+  assert.equal(await follow(b, 'pixel', 'nova'), 201);
 });
 
 test('다시 연결할 때 다른 서버의 번호로는 지난 글을 다시 보내지 않아요', async () => {
@@ -232,6 +240,9 @@ test('Redis 가 꺼져도 글은 올라가고, 다시 켜지면 두 서버가 �
   assert.equal((await tweet(a, 'Redis 없이 쓴 글')).http, 201);
   await until(() => tweetsIn(onA, 'Redis 없이 쓴 글').length, '같은 서버의 화면에는 나타나기');
   assert.equal(tweetsIn(onB, 'Redis 없이 쓴 글').length, 0);
+  const alone = [];
+  for (const handle of ['nova', 'byte', 'sage', 'pixel']) alone.push(await follow(a, 'atlas', handle));
+  assert.deepEqual(alone, [201, 201, 201, 429], '횟수 제한도 서버 안에서 계속 세요');
   redis = await fakeRedis({ port });
   await bothUp();
   await tweet(a, '다시 이어진 글');

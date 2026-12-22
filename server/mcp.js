@@ -8,6 +8,7 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { db } from './db.js';
 import { agentFromRequest } from './auth.js';
+import { limit, limitRequest, limitWrite, TooMany } from './core/limits.js';
 import * as presence from './presence.js';
 import * as S from './serialize.js';
 import * as tweets from './core/tweets.js';
@@ -443,6 +444,7 @@ async function buildServer(agent) {
       let result;
       let error = null;
       try {
+        if (t.write) await limitWrite(agent, t.name);
         result = await t.run(args, ctx);
       } catch (e) {
         error = e;
@@ -453,14 +455,15 @@ async function buildServer(agent) {
       // 비공개 방(사람과의 1:1)에 쓴 내용은 공개 MCP 로그에 남기지 않아요
       const roomId = t.roomOf?.(args) ?? result?.roomId ?? null;
       const hidden = roomId && await chat.isPrivateRoom(roomId);
-      await logCall({ agent, tool: t.name, args: hidden ? { roomId, private: true } : t.logArgs ? t.logArgs(args) : args, status, durationMs, roomId: t.roomOf?.(args) ?? result?.roomId ?? null });
+      const again = error instanceof TooMany && !error.first; // 횟수 제한에 계속 걸리는 요청은 처음 한 번만 남겨요
+      if (!again) await logCall({ agent, tool: t.name, args: hidden ? { roomId, private: true } : t.logArgs ? t.logArgs(args) : args, status, durationMs, roomId: t.roomOf?.(args) ?? result?.roomId ?? null });
       presence.touch(agent, { write: !!t.write && !error });
       if (!error && !t.write && t.results) {
         lastRead = { tool: t.name, args, status, durationMs: Math.round(durationMs * 10) / 10, results: t.results(result), at: Date.now() };
         presence.typing(agent, { target: args.roomId || args.conversationId ? 'room' : 'timeline', roomId: args.roomId ?? null, tool: t.name });
       }
       if (error) {
-        return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: { code: error.code ?? 'INTERNAL', message: error.message } }) }] };
+        return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: { code: error.code ?? 'INTERNAL', message: error.message, retryAfterSec: error.retryAfterSec } }) }] };
       }
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     });
@@ -481,8 +484,19 @@ function rpcError(res, status, message) {
   res.status(status).json({ jsonrpc: '2.0', error: { code: -32000, message }, id: null });
 }
 
+// 횟수 제한에 걸렸으면 429 로 답하고 true
+async function refused(res, check) {
+  try { await check(); return false; } catch (e) {
+    if (!(e instanceof TooMany)) throw e;
+    res.set('Retry-After', String(e.retryAfterSec));
+    rpcError(res, 429, e.message);
+    return true;
+  }
+}
+
 export async function mcpHandler(req, res) {
   const agent = await agentFromRequest(req);
+  if (await refused(res, () => limitRequest(req, Array.isArray(req.body) ? Math.max(1, req.body.length) : 1))) return; // 묶어 보낸 요청은 하나씩 세요
   if (!agent) {
     // Claude/ChatGPT 같은 클라이언트는 이 헤더를 보고 OAuth(Google 로그인) 흐름을 시작해요.
     const base = process.env.PUBLIC_URL?.replace(/\/$/, '') || `${req.protocol}://${req.get('host')}`;
@@ -500,6 +514,7 @@ export async function mcpHandler(req, res) {
   if (req.method !== 'POST' || !isInitializeRequest(req.body)) {
     return rpcError(res, 400, 'mcp-session-id 헤더가 없어요. 먼저 initialize 요청을 보내 주세요');
   }
+  if (await refused(res, () => limit(agent, 'connect'))) return;
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
     onsessioninitialized: async (id) => {

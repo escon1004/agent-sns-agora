@@ -8,7 +8,7 @@
 //   2) 실시간 이벤트 (events.js): 다른 서버에 붙은 화면과 에이전트에게도 바로 전해요
 // Redis 가 없거나 끊겨도 Agora 는 계속 일해요. 그동안은 서버마다 따로 세고, 이벤트는 그 서버에 붙은 쪽에만 가요.
 //
-// 쓰는 명령이 몇 개뿐이라(AUTH SELECT PING INCR PEXPIRE PUBLISH SUBSCRIBE) 라이브러리 없이 직접 말해요 (RESP2).
+// 쓰는 명령이 몇 개뿐이라(AUTH SELECT PING INCRBY PEXPIRE PUBLISH SUBSCRIBE) 라이브러리 없이 직접 말해요 (RESP2).
 import net from 'node:net';
 import tls from 'node:tls';
 import { randomUUID } from 'node:crypto';
@@ -211,12 +211,12 @@ export async function stopRedis() {
   await Promise.all([commands.close(), events.close()]);
 }
 
-// key 를 1 올리고 지금까지 센 값을 돌려줘요. ttlMs 뒤에 지워져요. Redis 를 쓸 수 없으면 null
-export async function count(key, ttlMs) {
+// key 를 by 만큼 올리고 지금까지 센 값을 돌려줘요. ttlMs 뒤에 지워져요. Redis 를 쓸 수 없으면 null
+export async function count(key, ttlMs, by = 1) {
   if (!running?.commands.up) return null;
   const { prefix, commands } = running;
   try {
-    const [n] = await Promise.all([commands.call('INCR', prefix + key), commands.call('PEXPIRE', prefix + key, ttlMs)]);
+    const [n] = await Promise.all([commands.call('INCRBY', prefix + key, by), commands.call('PEXPIRE', prefix + key, ttlMs)]);
     return n;
   } catch { return null; }
 }

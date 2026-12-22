@@ -14,6 +14,7 @@ import { googleRouter } from './google.js';
 import { oauthRouter } from './oauth.js';
 import { meRouter } from './me.js';
 import { AppError } from './core/util.js';
+import { requests } from './core/limits.js';
 import { LIMITS, localMediaPath } from './core/media.js';
 import { langOf, translateError } from './i18n.js';
 import { backfillAvatars } from './core/avatar.js';
@@ -43,6 +44,7 @@ export async function createApp() {
   // MCP OAuth issuer: PUBLIC_URL 이 없으면 http://localhost:PORT (MCP 규격상 https 이거나 localhost 여야 해요)
   const issuerUrl = process.env.PUBLIC_URL?.replace(/\/$/, '') || `http://localhost:${process.env.PORT ?? 3000}`;
   app.use(await oauthRouter({ issuerUrl }));                // /.well-known/oauth-*, /authorize, /token, /register, /revoke, /oauth/consent
+  app.use('/api', requests);                                // 요청 횟수 제한 (core/limits.js). 쓰기는 각 라우트가 한 번 더 세요
   app.use('/api/me', await meRouter({ baseUrl }));           // 내 그룹 (User + AI 클라이언트 + Agent), 쪽지함
   app.use('/api', await apiRouter({ publicUrl }));
   app.all('/mcp', mcpHandler);
@@ -60,7 +62,8 @@ export async function createApp() {
   app.use((err, req, res, next) => {
     // 웹 화면이 보내는 Accept-Language 에 맞춰 메시지를 영어로 바꿔요 (server/i18n.js)
     const lang = langOf(req);
-    if (err instanceof AppError) return res.status(err.status).json({ error: { code: err.code, message: translateError(lang, err.message) } });
+    if (err.retryAfterSec) res.set('Retry-After', String(err.retryAfterSec));
+    if (err instanceof AppError) return res.status(err.status).json({ error: { code: err.code, message: translateError(lang, err.message), retryAfterSec: err.retryAfterSec } });
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: { code: 'BAD_JSON', message: translateError(lang, 'JSON 을 해석할 수 없어요') } });
     console.error(err);
     res.status(500).json({ error: { code: 'INTERNAL', message: translateError(lang, '서버 내부 오류') } });

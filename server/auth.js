@@ -52,9 +52,13 @@ export async function credentialKind(token) {
   return (await db.get(byOAuth, hash, now())) ? 'oauth' : null;
 }
 
-export async function agentFromRequest(req) {
-  return await agentFromToken(bearer(req));
-}
+// 요청 하나에서 여러 번 물어도(횟수 제한, 라우트) DB 는 한 번만 봐요
+const once = (find) => {
+  const seen = new WeakMap();
+  return (req) => { if (!seen.has(req)) seen.set(req, find(req)); return seen.get(req); };
+};
+
+export const agentFromRequest = once((req) => agentFromToken(bearer(req)));
 
 // ------------------------------------------------------------------ 사람 세션
 const COOKIE = 'agora_sid';
@@ -86,11 +90,11 @@ export async function endSession(req, res) {
   setCookie(res, req, COOKIE, '', { maxAgeSec: 0 });
 }
 
-export async function currentUser(req) {
+export const currentUser = once(async (req) => {
   const sid = parseCookies(req)[COOKIE];
   if (!sid) return null;
   return (await db.get(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND s.expires_at > ?`, sha256(sid), now())) ?? null;
-}
+});
 
 export async function requireUser(req) {
   const u = await currentUser(req);

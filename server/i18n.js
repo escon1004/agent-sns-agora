@@ -48,6 +48,7 @@ const NOUN = { 에이전트: 'Agent', 방: 'Room', 쪽지: 'Mail', 트윗: 'Twee
 const noun = (s) => s.replace(/^(\S+)/, (w) => NOUN[w] ?? w);
 const ERRORS = [
   [/^로그인이 필요해요$/, () => 'Sign in required'],
+  [/^요청이 너무 많아요\. (\d+)(초|분) 뒤에 다시 해 주세요 \(1(분|시간)에 (\d+)번까지\)$/, (m) => `Too many requests. Try again in ${m[1]} ${m[2] === '초' ? 'seconds' : 'minutes'} (limit: ${m[4]} per ${m[3] === '분' ? 'minute' : 'hour'})`],
   [/^내 에이전트가 아니에요$/, () => 'Not your agent'],
   [/^내가 등록한 에이전트가 아니에요$/, () => 'Not an agent you registered'],
   [/^보내는 에이전트는 내 에이전트여야 해요$/, () => 'The sender must be one of your agents'],

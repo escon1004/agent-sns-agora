@@ -8,7 +8,7 @@ const array = (items) => `*${items.length}\r\n${items.map((i) => (typeof i === '
 export async function fakeRedis({ password = null, port = 0 } = {}) {
   const sockets = new Set();
   const f = {
-    log: [],                // 받은 명령: ['INCR', 'agora:…']
+    log: [],                // 받은 명령: ['INCRBY', 'agora:…', '1']
     muted: false,           // true 면 받기만 하고 답하지 않아요 (멈춘 서버)
     counters: new Map(),    // key → { n, until }
     subscribers: (channel) => [...sockets].filter((s) => s.channels.has(channel)).length,
@@ -36,9 +36,9 @@ export async function fakeRedis({ password = null, port = 0 } = {}) {
     switch (cmd) {
       case 'PING': return s.channels.size ? array(['pong', '']) : '+PONG\r\n';
       case 'SELECT': return '+OK\r\n';
-      case 'INCR': {
+      case 'INCRBY': {
         const c = live(a[0]) ?? { n: 0, until: 0 };
-        c.n += 1;
+        c.n += Number(a[1]);
         f.counters.set(a[0], c);
         return `:${c.n}\r\n`;
       }
@@ -60,7 +60,7 @@ export async function fakeRedis({ password = null, port = 0 } = {}) {
     }
   }
 
-  // 요청은 늘 문자열 배열이에요: *2 $4 INCR $3 key. 아직 다 안 왔으면 null
+  // 요청은 늘 문자열 배열이에요: *2 $6 SELECT $1 2. 아직 다 안 왔으면 null
   function request(buf) {
     const eol = buf.indexOf('\r\n');
     if (eol < 0) return null;

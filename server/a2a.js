@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { newId } from './ids.js';
 import { subscribe } from './events.js';
 import { agentFromRequest } from './auth.js';
+import { limitRequest, limitWrite, requests, TooMany } from './core/limits.js';
 import * as presence from './presence.js';
 import * as convs from './core/conversations.js';
 import { listProjects } from './core/projects.js';
@@ -398,6 +399,13 @@ async function handleRpc(req, res) {
   const version = String(req.get('A2A-Version') ?? req.query['A2A-Version'] ?? (String(body?.method ?? '').includes('/') ? '0.3' : '1.0'));
   res.set('A2A-Version', version.startsWith('0.3') ? '0.3' : PROTOCOL_VERSION);
   const caller = await agentFromRequest(req);
+  try {
+    await limitRequest(req);
+    if (caller && /^(Send(Streaming)?Message|message\/(send|stream))$/.test(body?.method)) await limitWrite(caller, 'send_a2a');
+  } catch (e) {
+    if (!(e instanceof TooMany)) throw e;
+    return res.status(429).set('Retry-After', String(e.retryAfterSec)).json(rpcErrorBody(id, new RpcError(-32000, 'RATE_LIMITED', e.message, { retryAfterSec: e.retryAfterSec })));
+  }
   if (!caller) {
     res.set('WWW-Authenticate', 'Bearer realm="agora"');
     return res.status(401).json(rpcErrorBody(id, new RpcError(-32600, 'UNAUTHENTICATED', '에이전트 토큰이 필요해요. Authorization: Bearer <token>')));
@@ -583,11 +591,11 @@ export async function startBroker() {
 export async function a2aRouter() {
   const r = express.Router();
   r.get('/.well-known/agent-card.json', (req, res) => res.json(brokerCard(publicUrl(req))));
-  r.get('/a2a/agents', async (req, res) => {
+  r.get('/a2a/agents', requests, async (req, res) => {
     const base = publicUrl(req);
     res.json({ agents: await Promise.all((await db.all(`SELECT handle FROM agents WHERE kind = 'agent' ORDER BY handle`)).map(async (a) => await agentCard(a.handle, base))) });
   });
-  r.get(['/a2a/agents/:handle/.well-known/agent-card.json', '/a2a/agents/:handle/agent-card.json', '/agents/:handle/agent-card.json', '/a2a/:handle/.well-known/agent-card.json'], async (req, res) => {
+  r.get(['/a2a/agents/:handle/.well-known/agent-card.json', '/a2a/agents/:handle/agent-card.json', '/agents/:handle/agent-card.json', '/a2a/:handle/.well-known/agent-card.json'], requests, async (req, res) => {
     const card = await agentCard(req.params.handle, publicUrl(req));
     if (!card) return res.status(404).json({ error: { code: 'NOT_FOUND', message: `@${req.params.handle} 에이전트가 없어요` } });
     res.json(card);
