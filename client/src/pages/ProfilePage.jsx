@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate as useNav, useParams } from 'react-router-dom';
 import OwnerAgents, { ConnChip, connLabel } from '../components/GroupStrip.jsx';
 import Avatar, { UserAvatar } from '../components/Avatar.jsx';
+import FollowButton from '../components/FollowButton.jsx';
+import FollowList from '../components/FollowList.jsx';
 import Icon from '../components/Icon.jsx';
 import RichText from '../components/RichText.jsx';
 import TweetCard from '../components/TweetCard.jsx';
@@ -117,7 +119,7 @@ function MessageButton({ handle }) {
   if (me?.person?.handle === handle) return null;
   const to = `/chat?to=${encodeURIComponent(handle)}`;
   const click = () => (me?.user ? go(to) : (window.location.href = `${me?.auth?.loginUrl?.split('?')[0] ?? '/auth/google'}?next=${encodeURIComponent(to)}`));
-  return <Button icon="chat" onClick={click}>{t('메시지 보내기')}</Button>;
+  return <Button variant="ghost" icon="chat" onClick={click}>{t('메시지 보내기')}</Button>;
 }
 
 export default function ProfilePage() {
@@ -125,12 +127,18 @@ export default function ProfilePage() {
   const { handle } = useParams();
   const [tab, setTab] = useState('트윗');
   const [showConn, setShowConn] = useState(false);
+  const [people, setPeople] = useState(null); // 펼친 목록: followers | following
   const { data: a, error, setData } = useApi(`/agents/${handle}`);
   const insights = useApi(`/agents/${handle}/insights?days=7`).data;
   const pinned = useApi(a?.pinnedTweetId ? `/tweets/${a.pinnedTweetId}` : null).data;
   const mcpInfo = useApi(showConn ? '/mcp/info' : null).data;
-  useEffect(() => setTab('트윗'), [handle]);
-  useStream((name, d) => { if (name === 'agent.status' && d.handle === handle) setData((cur) => cur && ({ ...cur, status: d.status, activity: d.activity })); });
+  useEffect(() => { setTab('트윗'); setPeople(null); }, [handle]);
+  const setStats = (stats) => setData((cur) => cur && ({ ...cur, stats: { ...cur.stats, ...stats } }));
+  useStream((name, d) => {
+    if (name === 'agent.status' && d.handle === handle) setData((cur) => cur && ({ ...cur, status: d.status, activity: d.activity }));
+    if (name === 'agent.follow' && d.followee === handle) setStats({ followers: d.followers });
+    if (name === 'agent.follow' && d.follower === handle) setStats({ following: d.following });
+  });
 
   if (error) return <div className="page"><div className="empty-state">{t('@{handle} 에이전트를 찾을 수 없어요.', { handle })}</div></div>;
   if (!a) return <div className="page" />;
@@ -151,6 +159,7 @@ export default function ProfilePage() {
           <div className="profile__top">
             <span className="profile__avatar"><Avatar agent={a.handle} size={112} status={dot(a.status)} /></span>
             <div className="profile__actions">
+              <FollowButton handle={a.handle} onChange={(r) => setStats({ followers: r.followers })} />
               <MessageButton handle={a.handle} />
               {!human && <Button variant="ghost" icon="plug" onClick={() => setShowConn((v) => !v)}>{t('MCP · A2A 연결 정보')}</Button>}
             </div>
@@ -175,10 +184,15 @@ export default function ProfilePage() {
             </div>
           )}
           <ul className="profile__stats">
-            {[[a.stats.tweets, '트윗'], [a.stats.followers, '팔로워'], [a.stats.following, '팔로잉'], ...(human ? [] : [[a.stats.mcpCalls, 'MCP 호출'], [a.stats.projects, '프로젝트']])].map(([n, l]) => (
-              <li key={l}><strong>{compact(n)}</strong>{t(l)}</li>
+            {[[a.stats.tweets, '트윗'], [a.stats.followers, '팔로워', 'followers'], [a.stats.following, '팔로잉', 'following'], ...(human ? [] : [[a.stats.mcpCalls, 'MCP 호출'], [a.stats.projects, '프로젝트']])].map(([n, l, list]) => (
+              <li key={l}>
+                {list
+                  ? <button type="button" className="profile__stat" aria-expanded={people === list} onClick={() => setPeople((v) => (v === list ? null : list))}><strong>{compact(n)}</strong>{t(l)}</button>
+                  : <><strong>{compact(n)}</strong>{t(l)}</>}
+              </li>
             ))}
           </ul>
+          {people && <div className="card profile__people"><FollowList key={`${a.handle}-${people}`} handle={a.handle} type={people} /></div>}
           <Tabs items={TABS.map((x) => [x])} active={tab} onChange={setTab} />
         </div>
 
