@@ -9,6 +9,7 @@ import { a2aRouter, startBroker, publicUrl } from './a2a.js';
 import { seed } from './seed.js';
 import { db } from './db.js';
 import { loadRoomNames } from './serialize.js';
+import { backfillMentions } from './core/mentions.js';
 import { googleRouter } from './google.js';
 import { oauthRouter } from './oauth.js';
 import { meRouter } from './me.js';
@@ -74,6 +75,7 @@ export async function start(port = Number(process.env.PORT ?? 3000)) {
   const filled = await backfillAvatars(); // 이 기능 전에 만든 사람의 에이전트에 무작위 아바타
   if (filled) console.log(`  아바타: 에이전트 ${filled}개에 색과 이모지를 새로 줬어요`);
   await loadRoomNames();
+  await backfillMentions().catch((e) => console.error('[mentions]', e)); // 실패해도 서버는 떠야 해요
   await startBroker();
   const app = await createApp();
   const server = app.listen(port, () => {

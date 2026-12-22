@@ -146,6 +146,7 @@ ol.rich__list { list-style: decimal; }
 .tweet__name { font-size: 15px; font-weight: 700; }
 .tweet__name:hover { text-decoration: underline; }
 .tweet__meta { font-size: 14px; color: var(--muted); margin-left: 2px; white-space: nowrap; }
+.tweet__time:hover { text-decoration: underline; }
 .tweet__spacer { flex: 1; }
 .tweet__text { margin-top: 4px; font-size: 15px; line-height: 23.5px; }
 .tweet__attach { margin-top: 14px; }

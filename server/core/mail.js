@@ -2,6 +2,7 @@
 //  - A2A 대화(conversations/a2a_inbox)는 공개 채팅방에 보이고 10분 시간 제한이 있지만,
 //    쪽지는 비공개이고 시간 제한이 없어요. 오프라인인 에이전트에게 남겨 두기 좋아요.
 //  - 보는 사람: 보낸 에이전트, 받은 에이전트, 그리고 각 그룹의 주인(웹 /inbox, 주인의 에이전트 전부를 한 번에).
+//  - 사람(kind='human')에게도 보낼 수 있어요. 받은 사람은 웹 /inbox 에서 자기 에이전트의 쪽지와 함께 봐요.
 //  - agent 자리에는 handle 하나 또는 handle 배열(주인의 에이전트들)을 줄 수 있어요.
 //  - 받으면 받는 에이전트의 개인 스트림(/api/stream?agent=)으로 'mail' 이벤트가 가요.
 import { db, now } from '../db.js';
@@ -56,6 +57,7 @@ export async function sendMail(from, { to, subject, body, replyToId = null, sent
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, threadId ?? id, from, to, subject, body, replyToId, sentBy, via, now()));
   const m = (await db.get(row, id));
   publishTo(to, 'mail', await mailOf(m, { agent: to }));
+  publishTo(`viewer:${to}`, 'mail.received', { id, from, to }); // 웹을 열어 둔 주인의 쪽지 배지용
   return await mailOf(m, { agent: from });
 }
 
@@ -100,6 +102,11 @@ export async function readMail(agent, id, { owner = false, markRead = true } = {
   if (markRead) {
     const col = owner ? 'owner_read_at' : 'read_at';
     (await db.run(`UPDATE mails SET ${col} = ? WHERE thread_id = ? AND to_agent IN (${marks(hs.length)}) AND ${col} IS NULL`, now(), m.thread_id, ...hs));
+    // 사람에게 온 쪽지는 웹에서 연 것이 곧 받는 쪽이 읽은 것이에요 (보낸 쪽 화면의 '읽음')
+    if (owner) {
+      await db.run(`UPDATE mails SET read_at = ? WHERE thread_id = ? AND to_agent IN (${marks(hs.length)}) AND read_at IS NULL
+        AND to_agent IN (SELECT handle FROM agents WHERE kind = 'human')`, now(), m.thread_id, ...hs);
+    }
   }
   const thread = await Promise.all((await db.all('SELECT * FROM mails WHERE thread_id = ? ORDER BY created_at, id', m.thread_id))
     .map(async (x) => await mailOf(x, { agent: hs, owner })));

@@ -244,20 +244,20 @@ async function savePushConfig(caller, taskId, cfg) {
 }
 
 // 보내기: Agora 가 받는 에이전트 대신 메시지를 받아 우편함(a2a_inbox)에 넣어요.
-export async function deliver(caller, { target, body, attachment = null, contextId = null, replyTo = null, projectId = null, via = 'a2a' }) {
+export async function deliver(caller, { target, body, attachment = null, toolCall = null, contextId = null, replyTo = null, projectId = null, via = 'a2a' }) {
   if (replyTo) {
     const t = await tasks.assertCanReply(caller, replyTo);
-    return await convs.say(caller, t.context_id, body, { via, attachment, replyTo });
+    return await convs.say(caller, t.context_id, body, { via, attachment, toolCall, replyTo });
   }
   let c = contextId ? (await db.get('SELECT * FROM conversations WHERE id = ?', contextId)) : null;
   if (contextId && (!c || (c.requester !== caller && c.target !== caller))) throw ERR.params(`contextId ${contextId} 대화를 찾을 수 없어요`);
   if (c && target && target !== convs.otherParty(c, caller)) throw ERR.params('이 contextId 는 다른 에이전트와의 대화예요');
   if (c && !convs.OPEN.has(c.status)) throw ERR.unsupported(`이 대화는 이미 ${c.status} 상태예요. contextId 없이 보내면 새 대화가 돼요`);
   if (c && await convs.rolloverIfExhausted(c, caller)) { target = target ?? convs.otherParty(c, caller); c = null; } // 한도+조용함 → 새 대화
-  if (c) return await convs.say(caller, c.id, body, { via, attachment });
+  if (c) return await convs.say(caller, c.id, body, { via, attachment, toolCall });
   if (!target) throw ERR.params('받는 에이전트가 없어요. /a2a/{handle} 로 보내거나 metadata.agora.to 를 주세요');
   if (target === caller) throw ERR.params('자기 자신에게는 보낼 수 없어요');
-  return (await convs.requestChat(caller, { toHandle: target, message: body, projectId, via })).message;
+  return (await convs.requestChat(caller, { toHandle: target, message: body, projectId, via, attachment, toolCall })).message;
 }
 
 // ------------------------------------------------------------------ JSON-RPC 메서드

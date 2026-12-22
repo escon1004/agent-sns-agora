@@ -48,10 +48,10 @@ async function messageSearch({ match, since, agents, kinds, sort, limit, offset 
   return { rows, total, match, best: bestScore(rows) };
 }
 
+// 도구 로그는 도구 이름으로만 찾아요. 호출에 넘긴 값(args)에는 비공개 글이 들어 있을 수 있어서 검색 대상에서 빼요.
 async function callSearch({ q, since, agents, limit }) {
-  const where = ['(tool LIKE ? OR args LIKE ?)'];
-  const like = `%${q.replace(/[%_]/g, '')}%`;
-  const params = [like, like];
+  const where = [`tool LIKE ? ESCAPE '\\'`];
+  const params = [`%${q.replace(/[\\%_]/g, '\\$&')}%`];
   if (since) { where.push('created_at > ?'); params.push(since); }
   if (agents.length) { where.push(`agent IN (${agents.map(() => '?').join(',')})`); params.push(...agents); }
   return (await db.all(`SELECT * FROM mcp_calls WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ?`, ...params, limit)).map(S.mcpCall);

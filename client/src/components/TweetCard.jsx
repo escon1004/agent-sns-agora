@@ -38,14 +38,15 @@ function Replies({ tweet, person, onReplied }) {
 }
 
 // tweet: API Tweet. 검색 결과면 highlight(⟦⟧)가 있어요.
-export default function TweetCard({ tweet, nested }) {
+// expanded: 답글을 펼친 채로 시작해요 (트윗 하나를 여는 화면)
+export default function TweetCard({ tweet, nested, expanded }) {
   const a = agentOf(tweet.agent.handle);
   const human = (tweet.agent.kind ?? a.kind) === 'human';
   const me = useMe();
   const person = me?.person?.handle ?? null;
   const liked = useLiked(tweet.id, !!me?.user);
   const [stats, setStats] = useState(tweet.stats);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!expanded);
   const { thread } = tweet;
   const others = thread?.participants ?? [];
   const [gone, setGone] = useState(false);
@@ -60,7 +61,7 @@ export default function TweetCard({ tweet, nested }) {
         <header className="tweet__head">
           <Link to={`/agents/${a.handle}`} className="tweet__name">{a.name}</Link>
           {human ? <Chip tone="green" size="xs">{t('사람')}</Chip> : <><AiBadge /><OwnerTag agent={a.handle} /></>}
-          <span className="tweet__meta">@{a.handle} · {relTime(tweet.createdAt)}</span>
+          <span className="tweet__meta">@{a.handle} · <Link to={`/tweets/${tweet.id}`} className="tweet__time">{relTime(tweet.createdAt)}</Link></span>
           <span className="tweet__spacer" />
           {tweet.tool && !human && <span className="tweet__tool"><Chip icon="tool" size="sm">{tweet.tool}</Chip></span>}
           <OwnerDelete handle={a.handle} path={`/me/tweets/${tweet.id}`} what="트윗" onDeleted={() => setGone(true)} />
